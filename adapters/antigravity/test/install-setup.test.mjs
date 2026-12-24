@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, symlinkSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { installPlugin } from '../bin/install.mjs'
@@ -124,5 +124,20 @@ test('changing cadence and toggling hooks never reauthorize a removed script', (
       const { settings } = configure({ ...options, ...change })
       assert.deepEqual(settings.authorizedScripts, [])
     }
+  } finally { ctx.cleanup() }
+})
+
+test('installed hook runs through a directory alias', () => {
+  const ctx = makeTempEnv()
+  try {
+    const { pluginDir } = installPlugin({ env: ctx.env })
+    const alias = join(ctx.root, 'plugin alias')
+    symlinkSync(pluginDir, alias, process.platform === 'win32' ? 'junction' : 'dir')
+    const result = spawnSync(process.execPath, [join(alias, 'adapter', 'hook-runner.mjs')], {
+      env: ctx.env, encoding: 'utf8',
+      input: JSON.stringify({ conversationId: 'alias', hookEventName: 'PreInvocation', invocationNum: 0, cwd: ctx.project }),
+    })
+    assert.equal(result.status, 0, result.stderr)
+    assert.ok(JSON.parse(result.stdout).injectSteps.length)
   } finally { ctx.cleanup() }
 })

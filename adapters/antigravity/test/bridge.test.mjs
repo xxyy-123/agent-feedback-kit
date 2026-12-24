@@ -1,3 +1,4 @@
+import { rm } from 'node:fs/promises'
 import { realpathSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
@@ -115,7 +116,7 @@ test('executeHooks fails open on missing script, non-zero exit, bad JSON, oversi
     assert.equal(res.diagnostics.filter((d) => d.error).length, 5)
     assert.equal(res.diagnostics[4].timedOut, true)
   } finally {
-    ctx.cleanup()
+    await rm(ctx.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 })
 
