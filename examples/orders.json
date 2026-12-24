@@ -1,0 +1,31 @@
+{
+  "goal": "翻页保留付款状态",
+  "constraints": [
+    "不改变请求协议"
+  ],
+  "decisions": [
+    "复用筛选参数"
+  ],
+  "rejected": [
+    "全量下载数据量太大"
+  ],
+  "progress": "接口已验证，窄屏待测",
+  "risks": [
+    "按钮可能被遮挡"
+  ],
+  "next": "在 375px 宽度下翻页",
+  "checks": [
+    {
+      "id": "A1",
+      "requirement": "第二页仍带付款状态",
+      "status": "passed",
+      "evidence": "模拟数据：请求断言通过"
+    },
+    {
+      "id": "A2",
+      "requirement": "窄屏可翻页",
+      "status": "pending",
+      "evidence": ""
+    }
+  ]
+}

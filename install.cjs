@@ -7,8 +7,10 @@ const roots = { codex: '.agents', dsh: '.agents', claude: '.claude' }
 const names = ['failure-review', 'context-checkpoint']
 
 function install() {
+  const preview = extra[0] === '--dry-run'
+  if (preview) extra.shift()
   if (!Object.hasOwn(roots, host) || !project || extra.length)
-    throw Error('node install.cjs codex|dsh|claude <existing-project-directory>')
+    throw Error('node install.cjs codex|dsh|claude <existing-project-directory> [--dry-run]')
 
   const root = fs.realpathSync(project)
   if (!fs.statSync(root).isDirectory()) throw Error('Target must be a directory')
@@ -36,6 +38,11 @@ function install() {
           throw Error('Refusing to overwrite existing skill: ' + dest)
       }
     }
+  }
+  if (preview) {
+    console.log('Dry run:', pending.length, 'new files', skills)
+    for (const [file] of pending) console.log(file)
+    return
   }
   for (const [file, data] of pending) {
     fs.mkdirSync(path.dirname(file), { recursive: true })
