@@ -25,3 +25,6 @@ jobs:
       - run: node test.cjs
       - run: node demo.cjs
       - run: node scripts/docs.cjs
+      - run: node test-guard.cjs --long
+      - run: node test-guard-hooks.cjs
+      - run: node demo-guard.cjs

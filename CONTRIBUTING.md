@@ -8,6 +8,9 @@
 
 ```sh
 node test.cjs
+node test-guard.cjs --long
+node test-guard-hooks.cjs
+node demo-guard.cjs
 node demo.cjs
 node scripts/docs.cjs
 ```

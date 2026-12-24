@@ -1,0 +1,4 @@
+interface:
+  display_name: "用户要求保护"
+  short_description: "持续保留长任务中的用户要求和纠正，恢复时核对限制，交付前逐条验收"
+  default_prompt: "使用 $context-guard 维护当前任务要求，核实变更并在交付前逐条验证。"
