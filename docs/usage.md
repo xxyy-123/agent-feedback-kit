@@ -65,6 +65,8 @@ node skills/context-checkpoint/scripts/state.cjs finish work/demo/STATE.json
 
 ## 装进你的项目
 
+Antigravity 采用[单独的插件安装器](../adapters/antigravity/README.md)，可按项目或全局安装。
+
 在工具包根目录，按使用的工具选一行。把 `../my-project` 改为一个已存在的项目目录。
 
 | 工具 | 安装命令 | 使用方式 |

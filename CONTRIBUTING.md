@@ -9,6 +9,7 @@
 ```sh
 node test.cjs
 npm --prefix adapters/dsh test
+npm --prefix adapters/antigravity test
 node test-guard.cjs --long
 node test-guard-hooks.cjs
 node demo-guard.cjs
