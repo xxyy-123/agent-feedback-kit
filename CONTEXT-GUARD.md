@@ -4,9 +4,11 @@
 
 ## 启用
 
-已安装个人版时跳过安装步骤。在 Codex CLI 输入 `/hooks`，核对指向个人目录下 context-guard/scripts/hook.cjs 的四项定义后按需信任。未审核时可直接说「$context-guard 请记录并核对本任务用户要求」。已有会话若未刷新技能，请打开新会话。
-
 个人版首次安装在工具包根目录执行 `node guard-setup.cjs`。如已有个人 hooks.json 或同名技能，安装器会退出，避免覆盖。
+
+1. **桌面版**进入「设置 → Hooks」。**CLI** 在 Codex 交互终端输入 `/hooks`。如果聊天窗口只发出了一条消息，直接打开桌面设置。
+2. 核对下方四个事件的命令都指向个人技能目录里的 `context-guard/scripts/hook.cjs`，逐项选择 Trust（信任）。启用但未信任的 Hook 不会运行。
+3. 确认需要的项都已启用且受信任。未审核时可手动调用「$context-guard 请记录并核对本任务用户要求」。已有会话若未刷新技能，请打开新会话。
 
 ## 怎么用
 
@@ -21,4 +23,6 @@
 
 ## 验证和停用
 
-在包目录运行 `node test-guard.cjs --long` 和 `node test-guard-hooks.cjs`。前者做 100 次本地进度更新，后者用模拟事件测试隔离和摘要。均不调用模型。需要停用时在 /hooks 禁用对应项即可。历史记录独立保留。
+在包目录运行 `node test-guard.cjs --long` 和 `node test-guard-hooks.cjs`。前者做 100 次独立进程更新和重载，后者用模拟事件测试隔离和摘要。两者均不调用模型，不能据此推断 100 轮真实对话的表现。参阅[对照评测](eval/README.md)。
+
+需要停用时，在桌面版「设置 → Hooks」或 CLI 的 `/hooks` 中禁用对应项。历史记录独立保留。

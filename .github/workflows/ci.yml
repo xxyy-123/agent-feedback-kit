@@ -28,3 +28,5 @@ jobs:
       - run: node test-guard.cjs --long
       - run: node test-guard-hooks.cjs
       - run: node demo-guard.cjs
+      - run: node eval/test.cjs
+      - run: node eval/summary.cjs
