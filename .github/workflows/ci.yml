@@ -23,6 +23,7 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: node test.cjs
+      - run: npm --prefix adapters/dsh test
       - run: node demo.cjs
       - run: node scripts/docs.cjs
       - run: node test-guard.cjs --long

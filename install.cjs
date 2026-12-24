@@ -23,7 +23,7 @@ function install() {
 
   const files = ['SKILL.md', 'agents/openai.yaml']
   const pending = []
-  const selected = host === 'codex' ? [...names, 'context-guard'] : names
+  const selected = (host === 'codex' || host === 'dsh') ? [...names, 'context-guard'] : names
   for (const name of selected) {
     const dest = path.join(skills, name)
     const entries = name === 'context-guard' ? [...files, 'scripts/guard.cjs', 'scripts/hook.cjs']

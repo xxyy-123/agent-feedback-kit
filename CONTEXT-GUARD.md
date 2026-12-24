@@ -1,6 +1,8 @@
 # Context Guard
 
-用于同一 Codex 任务中的长期要求和用户纠正。需要 Node.js 20+。
+用于同一任务中的长期要求和用户纠正。需要 Node.js 20+。
+
+DSH 用户请按 [DSH 适配器指南](adapters/dsh/README.md) 安装和授权，跳过下方 Codex 设置。
 
 ## 启用
 

@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/xxyy-123/agent-feedback-kit/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/xxyy-123/agent-feedback-kit/actions/workflows/ci.yml) · Node.js 20+ · [MIT](LICENSE) · [使用手册](CONTEXT-GUARD.md)
 
-**Context Guard** 为同一个 Codex 长任务维护一份可核对的要求清单。它让后续纠正有迹可查，压缩后能读回仍有效的限制，交付前能看到哪些要求还没有验证。
+**Context Guard** 为同一个长任务维护一份可核对的要求清单。它让后续纠正有迹可查，压缩后能读回仍有效的限制，交付前能看到哪些要求还没有验证。
 
 ![订单后台示例：修改组件限制，恢复后发现数据库约束仍待核验](assets/context-guard.gif)
 
@@ -63,6 +63,18 @@ node install.cjs codex ../my-project
 把路径换成已有项目。安装器会将包含 Context Guard 的技能复制到项目的 `.agents/skills/`，不会配置 Hook。打开该项目后可直接说：
 
 > $context-guard 请保存这个任务的原始目标和限制。每次我明确修改要求时，只替换对应条目。完成前按仍有效的要求逐条验证，指出证据和漏项。
+
+## 在 DeepSeek Harness 中使用
+
+在工具包根目录执行以下命令，把路径换成 DSH 实际打开的项目根目录。已有全局技能时可以跳过。
+
+```sh
+node install.cjs dsh ../my-project
+```
+
+新开会话后试试 `/context-guard 请记住，禁止修改数据库结构，交付时给出验证依据。` 安装器只复制三个技能。
+
+**需要自动提醒时**，按 [DSH 安装指南](adapters/dsh/README.md) 加载本地插件并授权可信脚本。DSH 原生压缩成功后，插件会请求恢复摘要。若 `billion-context` 接管压缩且没有发出原生事件，插件会在新消息到来时核对，并默认每 15 个连续模型步骤补查一次。压缩当下可能没有提醒。
 
 ## 数据和验证边界
 
