@@ -1,6 +1,6 @@
 import { rm } from 'node:fs/promises'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
@@ -180,7 +180,7 @@ test('executeHooks pipes exact Codex event JSON to explicitly authorized JS scri
     assert.equal(value.input.prompt, payload.prompt)
     assert.equal(value.input.session_id, payload.session_id)
     assert.equal(value.input.hook_event_name, 'UserPromptSubmit')
-    assert.equal(value.cwd.toLowerCase(), dir.toLowerCase())
+    assert.equal(realpathSync.native(value.cwd), realpathSync.native(dir))
     assert.equal(value.env.afk, '1')
     assert.equal(value.env.mode, 'capture')
   })
