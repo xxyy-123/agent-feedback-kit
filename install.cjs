@@ -23,9 +23,11 @@ function install() {
 
   const files = ['SKILL.md', 'agents/openai.yaml']
   const pending = []
-  for (const name of names) {
+  const selected = host === 'codex' ? [...names, 'context-guard'] : names
+  for (const name of selected) {
     const dest = path.join(skills, name)
-    const entries = name === 'context-checkpoint' ? [...files, 'scripts/state.cjs'] : files
+    const entries = name === 'context-guard' ? [...files, 'scripts/guard.cjs', 'scripts/hook.cjs']
+      : name === 'context-checkpoint' ? [...files, 'scripts/state.cjs'] : files
     const src = path.join(__dirname, 'skills', name)
     const exists = fs.lstatSync(dest, { throwIfNoEntry: false })
     if (exists && !exists.isDirectory()) throw Error('Conflict: ' + dest)
