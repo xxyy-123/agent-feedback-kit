@@ -1,0 +1,11 @@
+# Replace both absolute paths. Enable only for one active task in this trusted project.
+[[hooks.SessionStart]]
+matcher = "^(startup|resume|compact)$"
+[[hooks.SessionStart.hooks]]
+type = "command"
+command = 'node "/absolute/path/agent-feedback-kit/feedback.cjs" hook "/absolute/path/project/work/tasks/demo/STATE.json"'
+
+[[hooks.Stop]]
+[[hooks.Stop.hooks]]
+type = "command"
+command = 'node "/absolute/path/agent-feedback-kit/feedback.cjs" hook "/absolute/path/project/work/tasks/demo/STATE.json"'

@@ -4,3 +4,4 @@ work/
 STATE.json
 *.log
 .DS_Store
+reviews.jsonl

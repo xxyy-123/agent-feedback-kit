@@ -76,3 +76,25 @@ node skills/context-checkpoint/scripts/state.cjs finish work/tasks/demo/STATE.js
 延伸阅读：[OpenAI Harness Engineering](https://openai.com/index/harness-engineering/) · [Anthropic Context Engineering](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents) · [Long-running Agents](https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents)
 
 [MIT License](LICENSE)
+
+## 可选的 Codex Hook 和人工验收统计
+
+先运行 `node test.cjs`。仅在可信、单任务项目中使用 [配置示例](hooks.example.toml)。把两处命令中的工具包和状态文件改为实际绝对路径，Windows 可使用正斜杠。把所需段落合并到项目 `.codex/config.toml`，按宿主提示审核，重新开启会话。安装脚本不会自动启用 Hook。参见 [Codex Hooks](https://developers.openai.com/codex/hooks/)。
+
+- SessionStart 在启动、恢复或压缩后提供已保存的任务摘要，最长 2400 个字符。状态中的目标、进度、下一步、约束、否决方案和未完成要求会进入模型上下文，请先脱敏。不会自动从对话提取或保存新状态。
+- Stop 遇到 pending 或 failed 时请求继续一次。已触发过的回合不再阻塞。只有 blocked 时提示，不强行重试。文件缺失时跳过，格式异常时提示。多会话共用同一目录时不要启用固定任务配置。交付后移除相应段落。
+- 也可只启用 SessionStart。正式交付仍需核对真实证据并执行 finish。
+
+收到明确的人工评价后记录一次。示例在工具包根目录执行，使用独立的演示目录。
+
+```sh
+echo "翻页功能回归" | node feedback.cjs record work/demo T1 reject
+node feedback.cjs record work/demo T1 pass
+node feedback.cjs record work/demo T2 change
+node feedback.cjs record work/demo T2 pass
+node feedback.cjs stats work/demo
+```
+
+预期 2 个已评价任务，1 个首次通过，首次通过率 50%。每个任务编号只计第一次 pass 或 reject。change 表示需求变化，不计入评价。没有样本时比例为 null。每个新任务使用唯一的匿名编号，不能用自动测试结果代替人工验收。
+
+拒绝原因按关键词粗分为 omission（遗漏）、regression（回归）、context（上下文）、verification（验证）、style（样式）。无匹配或多类命中记 unknown，仍需人工复核根因。reviews.jsonl 仅追加编号、结果和分类，不存反馈原文。避免把敏感信息写进命令历史或同步日志。可用标准输入传入文本。
