@@ -79,8 +79,9 @@ test('executeHooks passes exact stdin/env/cwd and extracts Codex-style outputs',
     assert.equal(res.status, 'ok')
     assert.equal(res.ran, 1)
     assert.equal(res.texts.length, 1)
-    assert.ok(res.texts[0].includes('ctx:s1:1:'))
-    assert.ok(res.texts[0].toLowerCase().includes(realpathSync.native(ctx.project).toLowerCase()))
+    const prefix = 'ctx:s1:1:'
+    assert.ok(res.texts[0].startsWith(prefix))
+    assert.equal(realpathSync.native(res.texts[0].slice(prefix.length)), realpathSync.native(ctx.project))
   } finally {
     ctx.cleanup()
   }
