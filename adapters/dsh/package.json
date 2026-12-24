@@ -1,0 +1,33 @@
+{
+  "name": "dsh-agent-feedback-kit",
+  "version": "0.2.1",
+  "description": "Agent Feedback Kit's standalone DeepSeek Harness adapter for authorized Context Guard hooks and periodic requirement checks",
+  "type": "module",
+  "main": "host.js",
+  "exports": {
+    ".": "./host.js",
+    "./bridge.js": "./bridge.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "host.js",
+    "bridge.js",
+    "bin/setup.mjs",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "scripts": {
+    "setup": "node bin/setup.mjs",
+    "test": "node --test test/bridge.test.mjs test/plugin.test.mjs test/periodic.test.mjs test/setup.test.mjs test/context-guard.integration.test.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "license": "MIT"
+}

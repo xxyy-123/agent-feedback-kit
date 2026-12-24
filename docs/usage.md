@@ -6,7 +6,7 @@
 
 先用 node install.cjs codex ../my-project --dry-run 预览。替换 codex 可检查 dsh 或 claude。旧版文件有差异时会退出并列出冲突路径。先备份并比较自己改过的内容，再将旧技能目录移出扫描路径，运行安装器，按需合并自定义内容。
 
-卸载时先移除自己添加的 Hook 配置段，然后只移走工具包安装的 failure-review 和 context-checkpoint 目录。Codex 与 dsh 共用一份目录，移走会同时影响两者。任务记录和评价日志独立保存。
+卸载时先移除自己添加的 Hook 配置段，然后只移走工具包安装的技能目录。DSH 用户先按 [停用与卸载](../adapters/dsh/README.md) 解除脚本授权。Codex 与 dsh 共用一份目录，移走会同时影响两者。任务记录和评价日志独立保存。
 
 ## 常见问题
 
@@ -70,10 +70,10 @@ node skills/context-checkpoint/scripts/state.cjs finish work/demo/STATE.json
 | 工具 | 安装命令 | 使用方式 |
 | --- | --- | --- |
 | [Codex](https://developers.openai.com/codex/skills/) | `node install.cjs codex ../my-project` | `$failure-review` 和 `$context-checkpoint` |
-| DeepSeek Harness（dsh） | `node install.cjs dsh ../my-project` | 开启文件系统技能发现，从技能列表选择 |
+| DeepSeek Harness（dsh） | `node install.cjs dsh ../my-project` | 使用 `/context-guard`，自动提醒需[另装插件](../adapters/dsh/README.md) |
 | [Claude Code](https://code.claude.com/docs/en/skills) | `node install.cjs claude ../my-project` | `/failure-review` 和 `/context-checkpoint` |
 
-安装后在目标项目新开会话。Codex 和 dsh 共用 `.agents/skills/`，Claude Code 使用 `.claude/skills/`。安装器只复制两个技能及其配套文件。相同文件可重复安装，遇到内容不同的同名技能会停止。升级前先比较本地改动。
+安装后在目标项目新开会话。Codex 和 dsh 共用 `.agents/skills/`，Claude Code 使用 `.claude/skills/`。Codex 与 DSH 安装三个技能，Claude Code 仅安装表中的两个。安装器不启用 Hook。相同文件可重复安装，遇到内容不同的同名技能会停止。升级前先比较本地改动。
 
 **豆包等聊天客户端**可以粘贴技能正文和脱敏后的任务摘要，请模型列出排查建议。项目没有提供豆包原生插件。没有文件或终端权限的客户端无法直接运行本地检查。
 
