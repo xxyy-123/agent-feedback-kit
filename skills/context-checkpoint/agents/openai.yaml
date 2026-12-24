@@ -1,0 +1,4 @@
+interface:
+  display_name: "上下文检查点"
+  short_description: "保存长任务的约束和进度，恢复时核对工作区，交付前检查验收证据"
+  default_prompt: "使用 $context-checkpoint 保存或恢复当前任务，核对未完成的验收项。"
