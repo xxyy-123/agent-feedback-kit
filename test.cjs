@@ -1,5 +1,8 @@
+process.chdir(__dirname)
 const fs=require('fs'),assert=require('assert/strict')
-const file=fs.mkdtempSync(require('path').join(require('os').tmpdir(),'kit-'))+'/中文 空格/STATE.json'
+const temp = fs.mkdtempSync(require('path').join(require('os').tmpdir(),'kit-'))
+const file = require('path').join(temp, '中文 空格', 'STATE.json')
+process.on('exit',()=>fs.rmSync(temp,{recursive:true,force:true}))
 let count=0
 function run(op,code,s){
  if(s)fs.writeFileSync(file,'\uFEFF'+JSON.stringify(s))
@@ -66,3 +69,12 @@ assert.deepEqual(stats(),{reviewed:2,passed:1,rejected:1,firstPassPercent:50,rea
 assert.equal(review('c','reject','回归，漏测').category,'unknown')
 assert.ok(!fs.readFileSync(path.join(project,'reviews.jsonl'),'utf8').includes('PRIVATE'))
 console.log('Recovery, Stop, review metrics and privacy checks passed')
+const longState = {...s, progress:'历史'.repeat(2500),checks:[{...c,status:'pending',requirement:'验证窄屏翻页'}]}
+fs.writeFileSync(file,JSON.stringify(longState))
+const summary=hook('SessionStart').hookSpecificOutput.additionalContext
+assert.ok(summary.includes('验证窄屏翻页'),'Missing pending requirement in long checkpoint')
+assert.ok(summary.length<=2400)
+const preview = require('node:child_process').spawnSync(process.execPath,['install.cjs','claude',path.dirname(project),'--dry-run'])
+assert.equal(preview.status,0)
+assert.ok(!fs.existsSync(path.join(path.dirname(project),'.claude')))
+console.log('Long checkpoints and read-only previews passed')
