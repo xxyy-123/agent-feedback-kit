@@ -1,0 +1,30 @@
+{
+  "name": "antigravity-agent-feedback-kit",
+  "version": "0.1.1",
+  "description": "Agent Feedback Kit's standalone Antigravity host adapter for native plugin packaging, authorized Context Guard hooks, and periodic requirement checks",
+  "type": "module",
+  "main": "hook-runner.mjs",
+  "exports": {
+    ".": "./hook-runner.mjs",
+    "./bridge.mjs": "./bridge.mjs",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "bridge.mjs",
+    "hook-runner.mjs",
+    "bin/install.mjs",
+    "bin/setup.mjs",
+    "bin/uninstall.mjs",
+    "README.md"
+  ],
+  "scripts": {
+    "install-plugin": "node bin/install.mjs",
+    "setup": "node bin/setup.mjs",
+    "uninstall-plugin": "node bin/uninstall.mjs",
+    "test": "node --test test/bridge.test.mjs test/hook-runner.test.mjs test/periodic.test.mjs test/install-setup.test.mjs test/context-guard.integration.test.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT"
+}

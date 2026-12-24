@@ -76,6 +76,16 @@ node install.cjs dsh ../my-project
 
 **需要自动提醒时**，按 [DSH 安装指南](adapters/dsh/README.md) 加载本地插件并授权可信脚本。DSH 原生压缩成功后，插件会请求恢复摘要。若 `billion-context` 接管压缩且没有发出原生事件，插件会在新消息到来时核对，并默认每 15 个连续模型步骤补查一次。压缩当下可能没有提醒。
 
+## 在 Antigravity 中使用
+
+在仓库根目录预览安装。确认后去掉 `--dry-run` 即可安装全局插件，包含三个技能和自动提醒。
+
+```sh
+node adapters/antigravity/bin/install.mjs --dry-run
+```
+
+每轮首次调用模型时核对要求，随后每 15 次模型调用补查一次。正常结束时发现漏验项，可要求模型再检查一次。Antigravity 没有暴露压缩事件，无法保证在压缩后立即恢复。参见 [项目安装、授权和卸载](adapters/antigravity/README.md)。
+
 ## 数据和验证边界
 
 **真实对话中，模型判断一句话是追问还是变更。** 脚本按给定操作更新记录。`node test-guard.cjs --long` 在独立进程中更新和重载 100 次，只验证本地记录能否保留。真实长对话的遗漏率、返工次数和额外开销需要[对照评测](eval/README.md)。

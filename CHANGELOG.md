@@ -2,6 +2,10 @@
 
 ## 未发布
 
+- 新增 [Antigravity 插件](adapters/antigravity/README.md)，支持每轮核对、周期提醒和结束前检查，按项目隔离授权配置。
+
+## DeepSeek Harness
+
 - 新增可选的 [DSH 适配器](adapters/dsh/README.md)，支持原生压缩恢复和定期核对。修复 DSH 单独安装缺少 Context Guard 的问题。
 - 适配器 0.2.1 在脚本超时时立即放行，避免等待进程关闭。
 
