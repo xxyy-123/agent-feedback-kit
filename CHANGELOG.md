@@ -3,6 +3,7 @@
 ## 未发布
 
 - 新增 [Antigravity 插件](adapters/antigravity/README.md)，支持每轮核对、周期提醒和结束前检查，按项目隔离授权配置。
+- Context Guard 新增 `hold <reason>` 与 `resume` 操作：在方案讨论或暂不交付阶段暂停 Stop 催促，并在执行 `verify` 或 `resume` 时自动恢复（仅在使用 `hold` 时写入可选 `hold` 字段，完全兼容旧版 `intent.json`）；补充防未来时态证据与小任务降开销指引，修复 Windows 非特权环境下 Antigravity 适配器目录链接测试的 `EPERM` 误报。
 
 ## DeepSeek Harness
 

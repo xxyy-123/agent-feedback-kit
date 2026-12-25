@@ -55,6 +55,19 @@ test('end-to-end with installed plugin and real Context Guard guard.cjs + hook.c
     assert.ok(startText.includes(r1))
     assert.ok(startText.includes(r2))
 
+    // 1.5 While in planning/hold phase, Stop skips continuation without latching.
+    runGuard(guardScript, ['hold', intentFile, '先只讨论方案，暂不交付代码'], ctx.project)
+    const stopHeld = runHookCli({
+      ...base,
+      hookEventName: 'Stop',
+      executionNum: 1,
+      continuationActive: false,
+      terminationReason: 'NO_TOOL_CALL',
+    }, { env: ctx.env, runnerPath })
+    assert.equal(stopHeld.status, 0)
+    assert.deepEqual(stopHeld.json, {})
+    runGuard(guardScript, ['resume', intentFile], ctx.project)
+
     // 2. First Stop sees 2 unverified items and returns decision: continue; second Stop breaks loop.
     const stop1 = runHookCli({
       ...base,

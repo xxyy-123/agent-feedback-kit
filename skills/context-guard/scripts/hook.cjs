@@ -14,7 +14,7 @@ function handle(event) {
   const rules = state?.requirements.filter(r=>r.status==='active') || []
   const missing = rules.filter(r=>!r.evidence)
   if (name==='Stop') {
-    if (!missing.length || event.stop_hook_active) return {}
+    if (!missing.length || event.stop_hook_active || state.hold) return {}
     return {systemMessage:'当前会话仍有 '+missing.length+' 条要求未核验。请检查 '+file}
   }
   if (name==='PreCompact') return missing.length ? {systemMessage:'压缩后将恢复已保存的 '+rules.length+' 条有效要求。'} : {}
@@ -30,6 +30,7 @@ function handle(event) {
       lines.push(row)
     }
     lines.push('下一步 '+clip(JSON.stringify(state.next),180))
+    if (state.hold) lines.push('当前已暂停交付核验：'+clip(state.hold,120)+'（开始核验或 resume 后自动恢复）')
   }
   return {hookSpecificOutput:{hookEventName:name,additionalContext:lines.join('\n')}}
 }

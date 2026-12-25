@@ -7,7 +7,7 @@ const { isDeepStrictEqual } = require('node:util')
 const usage = {
   init: [], add: ['id', 'text', '[source]'], replace: ['oldId', 'newId', 'text', '[source]'],
   revoke: ['id', 'reason'], verify: ['id', 'evidence'], reopen: ['id', 'reason'],
-  progress: ['text', 'next'], restore: [], audit: []
+  progress: ['text', 'next'], hold: ['reason'], resume: [], restore: [], audit: []
 }
 
 function ensure(ok, message) {
@@ -37,6 +37,10 @@ function apply(state, byId, event) {
   if (op === 'progress') {
     state.progress = id
     state.next = detail
+  } else if (op === 'hold') {
+    state.hold = id
+  } else if (op === 'resume') {
+    delete state.hold
   } else if (op !== 'init') {
     if (op !== 'add') {
       const current = byId.get(id)
@@ -49,6 +53,7 @@ function apply(state, byId, event) {
         current.reason = detail
       } else {
         current.evidence = op === 'verify' ? detail : ''
+        if (op === 'verify') delete state.hold
       }
     }
     if (op === 'add' || op === 'replace') {
@@ -114,7 +119,9 @@ function main([op, file, ...args]) {
   const requirements = state.requirements.filter(r => r.status === 'active')
   const pending = requirements.filter(r => !r.evidence).map(r => r.id)
   if (op === 'restore') {
-    console.log(JSON.stringify({ requirements, pending, progress: state.progress, next: state.next }, null, 2))
+    const out = { requirements, pending, progress: state.progress, next: state.next }
+    if (state.hold) out.hold = state.hold
+    console.log(JSON.stringify(out, null, 2))
   } else {
     const ok = requirements.length > 0 && pending.length === 0
     console.log(JSON.stringify({ ok, active: requirements.length, pending }))

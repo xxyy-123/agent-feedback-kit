@@ -27,6 +27,11 @@ try {
   }
   assert.deepEqual(hook('SessionStart','other'),{})
   assert.ok(hook('Stop').systemMessage)
+  op('hold','先只讨论思路，暂不交付代码')
+  assert.deepEqual(hook('Stop'),{})
+  assert.ok(hook('UserPromptSubmit').hookSpecificOutput.additionalContext.includes('当前已暂停交付核验'))
+  op('resume')
+  assert.ok(hook('Stop').systemMessage)
   op('verify','R3','依赖检查通过')
   assert.deepEqual(hook('Stop'),{})
   console.log('Hook scenarios passed')
