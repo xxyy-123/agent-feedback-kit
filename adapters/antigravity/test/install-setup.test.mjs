@@ -127,12 +127,20 @@ test('changing cadence and toggling hooks never reauthorize a removed script', (
   } finally { ctx.cleanup() }
 })
 
-test('installed hook runs through a directory alias', () => {
+test('installed hook runs through a directory alias', (t) => {
   const ctx = makeTempEnv()
   try {
     const { pluginDir } = installPlugin({ env: ctx.env })
     const alias = join(ctx.root, 'plugin alias')
-    symlinkSync(pluginDir, alias, process.platform === 'win32' ? 'junction' : 'dir')
+    try {
+      symlinkSync(pluginDir, alias, process.platform === 'win32' ? 'junction' : 'dir')
+    } catch (error) {
+      if (process.platform === 'win32' && error?.code === 'EPERM') {
+        t.skip('Windows environment does not permit junction/symlink creation')
+        return
+      }
+      throw error
+    }
     const result = spawnSync(process.execPath, [join(alias, 'adapter', 'hook-runner.mjs')], {
       env: ctx.env, encoding: 'utf8',
       input: JSON.stringify({ conversationId: 'alias', hookEventName: 'PreInvocation', invocationNum: 0, cwd: ctx.project }),
