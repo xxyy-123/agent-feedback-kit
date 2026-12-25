@@ -168,24 +168,17 @@ test('real Context Guard hook: periodic restoration, revocation, Stop loop guard
       assert.ok(!emptyText.includes('"r1"'))
       assert.ok(!emptyText.includes('"r2"'))
 
-      // A different session in the same working directory has no record and
-      // receives no requirements from the first session, even on its fallback.
+      // A different session in the same working directory has no record, so
+      // on-demand activation does not even spawn the hook or inject a generic
+      // reminder. It also cannot receive requirements from the first session.
       const otherSession = 'session-guard-real-2'
       const other = fakeAgent(otherSession, project)
       await created({ agent: other, source: 'startup', signal: new AbortController().signal })
       assert.equal(other.injected.length, 0)
       for (let index = 1; index <= 3; index += 1) {
         const decision = await enter(preStep, other, index)
-        if (index < 3) assert.equal(decision.messages.length, 1)
-        else {
-          assert.equal(decision.messages.length, 2)
-          const text = decision.messages[1].content[0].text
-          assert.match(text, /context-guard/i)
-          assert.ok(text.includes(`guard-${otherSession}`))
-          assert.ok(!text.includes(r1))
-          assert.ok(!text.includes(r2))
-          assert.ok(!text.includes('"r1"'))
-        }
+        assert.equal(decision.messages.length, 1)
+        assert.equal(decision.messages[0].source.kind, 'runtime-context')
       }
       assert.equal(existsSync(join(project, 'work', 'tasks', `guard-${otherSession}`, 'intent.json')), false)
 
@@ -195,7 +188,7 @@ test('real Context Guard hook: periodic restoration, revocation, Stop loop guard
       assert.ok(!raw.includes(r2))
       const diagnostics = diagnosticLines(dshHome)
       const periodicDiagnostics = diagnostics.filter((line) => line.phase === 'periodic')
-      assert.equal(periodicDiagnostics.length, 4, 'three periodic checks for session 1 plus one for session 2')
+      assert.equal(periodicDiagnostics.length, 3, 'only the session with a guard record runs periodic checks')
       for (const line of periodicDiagnostics) {
         assert.equal(line.hookEvent, 'UserPromptSubmit')
         assert.equal(line.status, 'ok')

@@ -40,6 +40,7 @@ test('setup discovers a DSH-installed Context Guard skill and writes only relati
     assert.deepEqual(saved, {
       enabled: true,
       periodicCheckSteps: 15,
+      requireGuardState: true,
       authorizedScripts: ['skills/context-guard/scripts/hook.cjs'],
     })
 
@@ -83,6 +84,7 @@ test('setup preserves other settings, appends a second script, and migrates obso
     const saved = readConfig(configFile)
     assert.equal(saved.enabled, false)
     assert.equal(saved.periodicCheckSteps, 7)
+    assert.equal(saved.requireGuardState, true)
     assert.equal(saved.defaultTimeoutSec, 3.5)
     assert.equal(saved.maxOutputBytes, 4096)
     assert.equal(saved.diagnostics, false)

@@ -30,6 +30,7 @@ function writeConfig(dshHome, hook, extra = {}) {
   writeFileSync(join(dshHome, 'agent-feedback-kit.json'), JSON.stringify({
     authorizedScripts: [hook],
     defaultTimeoutSec: 5,
+    requireGuardState: false,
     ...extra,
   }), 'utf8')
 }

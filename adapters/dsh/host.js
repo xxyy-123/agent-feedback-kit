@@ -1,5 +1,5 @@
-import { appendFileSync, mkdirSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { appendFileSync, existsSync, mkdirSync } from 'node:fs'
+import { dirname, isAbsolute, join } from 'node:path'
 import {
   PLUGIN_NAME,
   createHookMessage,
@@ -11,7 +11,7 @@ import {
 } from './bridge.js'
 
 export const name = PLUGIN_NAME
-export const VERSION = '0.2.1'
+export const VERSION = '0.3.0'
 
 const COMPACTION_FLUSH_DELAY_MS = 30
 
@@ -100,6 +100,42 @@ export function apply(ctx) {
     return typeof cwd === 'string' && cwd ? cwd : process.cwd()
   }
 
+  // Context Guard's hook contract already rejects subagents (agent_id is set)
+  // and resolves its record only from session_id + cwd. Mirror just enough of
+  // that locator to avoid spawning the script while the session has no record.
+  function hasContextGuardRecord(agent) {
+    if (agent?.session?.header?.origin === 'subagent') return false
+    const sessionId = sessionIdOf(agent)
+    const cwd = cwdOf(agent)
+    if (typeof sessionId !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(sessionId)) return false
+    if (!isAbsolute(cwd)) return false
+    try {
+      return existsSync(join(cwd, 'work', 'tasks', `guard-${sessionId}`, 'intent.json'))
+    } catch {
+      return false
+    }
+  }
+
+  function hooksActive(agent, settings) {
+    return settings.enabled && (
+      settings.requireGuardState === false || hasContextGuardRecord(agent)
+    )
+  }
+
+  // A removed guard record must not leave a delayed compaction restoration
+  // queued for a later reactivation of the same session. Drop both pending
+  // deliveries and in-flight compaction bookkeeping for this agent.
+  function discardCompactionState(state) {
+    for (const delivery of state.pendingCompactions) {
+      delivery.claimed = true
+      if (delivery.timer) clearTimeout(delivery.timer)
+    }
+    state.pendingCompactions.length = 0
+    for (const [sessionId, entry] of compactions) {
+      if (entry.state === state) compactions.delete(sessionId)
+    }
+  }
+
   function baseInput(agent, hookEventName) {
     const input = {
       session_id: String(sessionIdOf(agent)),
@@ -129,6 +165,7 @@ export function apply(ctx) {
       if (!texts.length || disposed || states.get(state.key) !== state) return
 
       try {
+        if (!hooksActive(state.agent, resolveSettings())) return
         state.agent.inject(createHookMessage('SessionStart', texts.join('\n\n'), { phase: 'compact' }))
         record({ event: 'hook', hookEvent: 'SessionStart', phase: 'compact', status: 'injected', texts: 1, wakeup: false })
       } catch (error) {
@@ -164,7 +201,7 @@ export function apply(ctx) {
     state.stopTurn = null
     try {
       const settings = resolveSettings()
-      if (!settings.enabled || aborted(signal)) return
+      if (!hooksActive(agent, settings) || aborted(signal)) return
 
       const input = {
         ...baseInput(agent, 'SessionStart'),
@@ -203,6 +240,15 @@ export function apply(ctx) {
       const incoming = Array.isArray(decision.messages) ? decision.messages : []
       const userMessages = incoming.filter(isRealUserMessage)
       if (userMessages.length) state.stopTurn = null
+
+      // An idle or unrelated DSH session must not pay for a hook process on
+      // every prompt. A real Context Guard record is the opt-in boundary.
+      if (!hooksActive(agent, settings)) {
+        state.modelSteps = 0
+        state.stopTurn = null
+        discardCompactionState(state)
+        return decision
+      }
 
       // Automatic compaction can finish inside next(); consume its combined
       // PreCompact guidance and restoration before the next model call.
@@ -293,7 +339,7 @@ export function apply(ctx) {
     if (!state) return
     try {
       const settings = resolveSettings()
-      if (!settings.enabled) return
+      if (!hooksActive(agent, settings)) return
 
       const stopHookActive = state.stopTurn === turn
       const input = {
@@ -328,7 +374,7 @@ export function apply(ctx) {
     try {
       if (event.type === 'compaction/start') {
         const settings = resolveSettings()
-        if (!settings.enabled) return
+        if (!hooksActive(state.agent, settings)) return
         const input = {
           ...baseInput(state.agent, 'PreCompact'),
           trigger: data.turn === null ? 'manual' : 'auto',
@@ -360,6 +406,10 @@ export function apply(ctx) {
       if (entry.state !== state) return
 
       const settings = resolveSettings()
+      if (!hooksActive(state.agent, settings)) {
+        record({ event: 'compaction/end', status: 'skipped', reason: 'guard-record-absent', compactionId: data.compactionId })
+        return
+      }
       const restoreInput = {
         ...baseInput(state.agent, 'SessionStart'),
         source: 'compact',
@@ -401,6 +451,7 @@ export function apply(ctx) {
     status: 'ok',
     version: VERSION,
     enabled: boot.enabled,
+    requireGuardState: boot.requireGuardState,
     authorizedScripts: boot.authorizedScripts.length,
     periodicCheckSteps: boot.periodicCheckSteps,
     node: process.version,

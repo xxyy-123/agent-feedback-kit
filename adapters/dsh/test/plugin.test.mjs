@@ -40,6 +40,7 @@ test('DSH adapter maps lifecycle events, restores compaction, and guards Stop lo
       authorizedScripts: [hook],
       defaultTimeoutSec: 5,
       periodicCheckSteps: 0,
+      requireGuardState: false,
     })
 
     await withDshHome(dshHome, async () => {
@@ -228,6 +229,7 @@ test('hook failures fail open, aborted signals skip execution, and rejected step
       authorizedScripts: [bad, fail],
       defaultTimeoutSec: 2,
       periodicCheckSteps: 0,
+      requireGuardState: false,
     })
 
     await withDshHome(dshHome, async () => {
@@ -255,7 +257,7 @@ test('hook failures fail open, aborted signals skip execution, and rejected step
       assert.deepEqual(rejected, { kind: 'reject' })
 
       // Aborted work must not even start the authorized child process.
-      writeConfig(dshHome, { authorizedScripts: [marker], periodicCheckSteps: 0 })
+      writeConfig(dshHome, { authorizedScripts: [marker], periodicCheckSteps: 0, requireGuardState: false })
       const abortedController = new AbortController()
       abortedController.abort()
       const abortedAgent = fakeAgent('agent-aborted', project)

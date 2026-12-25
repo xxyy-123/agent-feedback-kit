@@ -106,6 +106,7 @@ export function configure({ dshHome = process.env.DSH_HOME?.trim() || join(homed
   if (migrated) delete settings.hooksFile
   settings.enabled ??= true
   settings.periodicCheckSteps ??= 15
+  settings.requireGuardState ??= true
   settings.authorizedScripts = authorized
 
   writeFileSync(file, `${JSON.stringify(settings, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })

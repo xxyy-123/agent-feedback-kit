@@ -71,6 +71,7 @@ test('resolveSettings uses only DSH-owned config and defaults to no executable s
     assert.deepEqual(base.authorizedScripts, [])
     assert.equal(base.periodicCheckSteps, DEFAULT_PERIODIC_CHECK_STEPS)
     assert.equal(base.periodicCheckSteps, 15)
+    assert.equal(base.requireGuardState, true)
     assert.equal(base.defaultTimeoutSec, 10)
     assert.equal(base.diagnostics, true)
     assert.equal(base.diagnosticsFile, join(dshHome, 'agent-feedback-kit', 'diagnostics.jsonl'))
@@ -83,6 +84,7 @@ test('resolveSettings uses only DSH-owned config and defaults to no executable s
       authorizedScripts: ['../hooks/a.mjs', '~/guard.mjs', '../hooks/a.mjs', '', 3],
       hooksFile: '../hooks.json',
       periodicCheckSteps: 0,
+      requireGuardState: false,
       defaultTimeoutSec: 0.25,
       maxOutputBytes: 2048,
       diagnostics: false,
@@ -94,6 +96,7 @@ test('resolveSettings uses only DSH-owned config and defaults to no executable s
       join(home, 'guard.mjs'),
     ])
     assert.equal(configured.periodicCheckSteps, 0)
+    assert.equal(configured.requireGuardState, false)
     assert.equal(configured.defaultTimeoutSec, 0.25)
     assert.equal(configured.maxOutputBytes, 2048)
     assert.equal(configured.diagnostics, false)
@@ -101,6 +104,11 @@ test('resolveSettings uses only DSH-owned config and defaults to no executable s
     assert.ok(configured.configProblems.some((line) => /hooksFile is no longer supported/.test(line)))
     assert.ok(configured.configProblems.some((line) => /authorizedScripts\[3\] must be a non-empty path string/.test(line)))
     assert.ok(configured.configProblems.some((line) => /authorizedScripts\[4\] must be a non-empty path string/.test(line)))
+
+    writeFileSync(join(dshHome, 'agent-feedback-kit.json'), JSON.stringify({ requireGuardState: 'yes' }), 'utf8')
+    const badActivation = resolveSettings({ env: { DSH_HOME: dshHome }, home })
+    assert.equal(badActivation.requireGuardState, true)
+    assert.ok(badActivation.configProblems.some((line) => /requireGuardState must be a boolean/.test(line)))
 
     writeFileSync(join(dshHome, 'agent-feedback-kit.json'), '{ broken', 'utf8')
     const broken = resolveSettings({ env: { DSH_HOME: dshHome }, home })

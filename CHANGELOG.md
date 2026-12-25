@@ -7,6 +7,10 @@
 
 ## DeepSeek Harness
 
+- 适配器 0.3.0 默认按需启用（`requireGuardState: true`）：只有当前会话已有 Context Guard 记录时
+  才运行 Hook，无记录时不再启动子进程或注入通用提醒；保留建档后的每轮核对、15 步兜底、原生压缩
+  恢复与 Stop 防循环。子会话不会借用父会话记录。该开关只在 DSH 适配器中生效，不改变共享 Skill
+  或 Antigravity/Codex 适配器；需要旧行为时显式设 `requireGuardState: false`。
 - 新增可选的 [DSH 适配器](adapters/dsh/README.md)，支持原生压缩恢复和定期核对。修复 DSH 单独安装缺少 Context Guard 的问题。
 - 适配器 0.2.1 在脚本超时时立即放行，避免等待进程关闭。
 

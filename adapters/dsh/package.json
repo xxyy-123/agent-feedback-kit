@@ -1,7 +1,7 @@
 {
   "name": "dsh-agent-feedback-kit",
-  "version": "0.2.1",
-  "description": "Agent Feedback Kit's standalone DeepSeek Harness adapter for authorized Context Guard hooks and periodic requirement checks",
+  "version": "0.3.0",
+  "description": "Agent Feedback Kit's standalone DeepSeek Harness adapter for opt-in Context Guard hooks and periodic requirement checks",
   "type": "module",
   "main": "host.js",
   "exports": {
@@ -19,7 +19,7 @@
   ],
   "scripts": {
     "setup": "node bin/setup.mjs",
-    "test": "node --test test/bridge.test.mjs test/plugin.test.mjs test/periodic.test.mjs test/setup.test.mjs test/context-guard.integration.test.mjs"
+    "test": "node --test test/bridge.test.mjs test/plugin.test.mjs test/periodic.test.mjs test/on-demand.test.mjs test/setup.test.mjs test/context-guard.integration.test.mjs"
   },
   "engines": {
     "node": ">=20"
