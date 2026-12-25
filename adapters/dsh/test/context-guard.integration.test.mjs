@@ -275,6 +275,8 @@ test('real Context Guard: default auto-start writes a replayable record, injects
       assert.match(reviewText, /有效 1 条，待验 1 条/)
       assert.ok(reviewText.includes('必须保留原有导出格式'))
       assert.ok(reviewText.includes('禁止修改生产数据'))
+      assert.ok(reviewText.includes('initial-request 是原始用户消息摘录'))
+      assert.ok(reviewText.includes('只把持续适用的约束留作 active'))
 
       // The real guard CLI replays the entire history written by the
       // adapter, so the record is valid even if its creating process dies.

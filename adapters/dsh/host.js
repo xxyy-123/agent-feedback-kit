@@ -21,12 +21,33 @@ import {
 } from './bridge.js'
 
 export const name = PLUGIN_NAME
-export const VERSION = '0.4.0'
+export const VERSION = '0.4.1'
 
 const COMPACTION_FLUSH_DELAY_MS = 30
 const AUTO_START_AFTER_STEPS = 2
 const AUTO_START_REQUIREMENT_ID = 'initial-request'
 const AUTO_START_SOURCE = 'user prompt (auto-start)'
+const AUTO_START_GUIDANCE = '这条记录由 DSH 自动创建：initial-request 是原始用户消息摘录，不是已经拆分或确认的需求表。先 restore，再按最新有效范围整理：将长期有效的约束逐条 add（每条可独立验收），用 replace 把 initial-request 换成其中一条，或 revoke 这个占位；不要把整段历史原样当作一条长期要求。完成后更新 progress 和 next，再对照有效约束继续工作。'
+
+function clearAutoStartWindow(state) {
+  state.autoStartSteps = 0
+  state.autoStartTurn = null
+}
+
+function clearAutoStart(state) {
+  clearAutoStartWindow(state)
+  state.autoStartMessages.length = 0
+}
+
+function autoStartText(messages) {
+  if (messages.length === 1) return messages[0].text
+  const sameTurn = messages.every((message) => message.turn === messages[0].turn)
+  return messages
+    .map((message, index) => sameTurn
+      ? `User message ${index + 1}:\n${message.text}`
+      : `User turn ${message.turn}:\n${message.text}`)
+    .join('\n\n')
+}
 
 function errorText(error) {
   return error instanceof Error ? error.message : String(error)
@@ -102,10 +123,9 @@ export function apply(ctx) {
         stopTurn: null,
         pendingCompactions: [],
         modelSteps: 0,
-        // Candidate prompt for a root-session task that has not yet used a
-        // second model step. Kept in memory only; the durable copy belongs to
-        // Context Guard once the task is actually under way.
-        autoStartPrompt: null,
+        // Admitted user text before this session has a guard record. Kept in
+        // memory until a turn does enough work to need a durable record.
+        autoStartMessages: [],
         autoStartSteps: 0,
         autoStartTurn: null,
       }
@@ -444,35 +464,32 @@ export function apply(ctx) {
         discardCompactionState(state)
         if (settings.enabled && settings.autoStart && hasAuthorizedScript(settings) && guardRecordPath(agent) !== null) {
           if (userMessages.length) {
-            const prompts = userMessages.map((message) => extractPromptText(message)).filter((text) => text.trim())
-            const prompt = prompts.length === 1 ? prompts[0] : prompts.map((text, index) => `User message ${index + 1}:\n${text}`).join('\n\n')
-            if (typeof prompt === 'string' && prompt.trim()) {
-              // Keep every admitted prompt in a multi-message batch. A steer
-              // arriving in the same claim as the initial prompt must not
-              // overwrite it.
-              state.autoStartPrompt = prompt
-              state.autoStartSteps = 0
-              state.autoStartTurn = payload.turn
-            } else {
-              state.autoStartPrompt = null
-              state.autoStartSteps = 0
-              state.autoStartTurn = null
+            const prompts = userMessages
+              .map((message) => extractPromptText(message))
+              .filter((text) => typeof text === 'string' && text.trim())
+            for (const text of prompts) {
+              state.autoStartMessages.push({ turn: payload.turn, text })
             }
-          } else if (state.autoStartPrompt !== null) {
+            clearAutoStartWindow(state)
+            if (prompts.length) state.autoStartTurn = payload.turn
+          } else if (state.autoStartTurn !== null) {
             if (state.autoStartTurn !== payload.turn) {
-              // A prompt with no continuation in its own turn belongs to the
-              // past. Do not let a later background/plugin step consume it.
-              state.autoStartPrompt = null
-              state.autoStartSteps = 0
-              state.autoStartTurn = null
+              clearAutoStartWindow(state)
             } else {
               state.autoStartSteps += 1
               if (state.autoStartSteps >= AUTO_START_AFTER_STEPS) {
-                const candidate = state.autoStartPrompt
+                const candidate = autoStartText(state.autoStartMessages)
                 try {
                   const status = createAutoStartRecord(agent, candidate)
                   record({ event: 'guard/auto-start', status })
-                  if (status !== 'busy') activationPrompt = candidate
+                  if (status === 'created') {
+                    activationPrompt = candidate
+                    clearAutoStart(state)
+                  } else {
+                    // A concurrent creator owns the record; do not imply that
+                    // this candidate was saved as its initial request.
+                    clearAutoStartWindow(state)
+                  }
                 } catch (error) {
                   record({
                     event: 'guard/auto-start',
@@ -480,28 +497,18 @@ export function apply(ctx) {
                     level: 'warn',
                     error: errorText(error),
                   })
+                  clearAutoStartWindow(state)
                 }
                 // One attempt per user prompt. A failed write does not spin on
                 // later model steps; a later real prompt may try again.
-                state.autoStartPrompt = null
-                state.autoStartSteps = 0
-                state.autoStartTurn = null
               }
             }
           }
         }
         revision = activationRevision(agent, settings)
         if (revision === null) return decision
-      } else if (state.autoStartPrompt !== null) {
-        // A record created by the model or another process between steps
-        // already satisfies the opt-in boundary. Deliver the delayed review
-        // only in the candidate's own turn; never let a one-call prompt leak
-        // into a later background or plugin-driven model step.
-        if (state.autoStartTurn === payload.turn) activationPrompt = state.autoStartPrompt
-        state.autoStartPrompt = null
-        state.autoStartSteps = 0
-        state.autoStartTurn = null
-        if (activationPrompt !== null) record({ event: 'guard/auto-start', status: 'existing' })
+      } else if (state.autoStartMessages.length || state.autoStartTurn !== null) {
+        clearAutoStart(state)
       }
 
       if (userMessages.length || activationPrompt !== null) state.stopTurn = null
@@ -569,7 +576,7 @@ export function apply(ctx) {
         if (result.texts.length) {
           additions.push({
             eventName: 'UserPromptSubmit',
-            text: result.texts.join('\n\n'),
+            text: [...result.texts, AUTO_START_GUIDANCE].join('\n\n'),
             meta: { phase: 'auto-start', recordRevision: revision },
           })
         }
@@ -619,11 +626,7 @@ export function apply(ctx) {
     if (!agent || aborted(signal)) return
     const state = stateFor(agent)
     if (!state) return
-    // A prompt that never reached a second model step was a one-call answer.
-    // Do not retain its text as a future auto-start candidate after this turn.
-    state.autoStartPrompt = null
-    state.autoStartSteps = 0
-    state.autoStartTurn = null
+    clearAutoStartWindow(state)
     try {
       const settings = resolveSettings()
       const revision = activationRevision(agent, settings)

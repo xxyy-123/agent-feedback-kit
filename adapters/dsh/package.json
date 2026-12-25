@@ -1,6 +1,6 @@
 {
   "name": "dsh-agent-feedback-kit",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Agent Feedback Kit's standalone DeepSeek Harness adapter for opt-in Context Guard hooks, automatic task records, and periodic requirement checks",
   "type": "module",
   "main": "host.js",

@@ -266,7 +266,70 @@ test('auto-start is per root session, never resurrects a removed record without 
   }
 })
 
-test('a one-call prompt candidate cannot leak into a later turn, including a plugin-driven step', async () => {
+test('auto-start keeps earlier prompts until a later turn does enough work', async () => {
+  const { root, dshHome, project, hooks } = setupProject()
+  try {
+    const hook = makeHook(hooks, 'lifecycle', 'lifecycle')
+    writeFileSync(join(dshHome, 'agent-feedback-kit.json'), JSON.stringify({
+      authorizedScripts: [hook],
+      periodicCheckSteps: 15,
+      defaultTimeoutSec: 5,
+    }), 'utf8')
+
+    await withDshHome(dshHome, async () => {
+      const harness = makeContext()
+      apply(harness.ctx)
+      const step = harness.handlers.get('agent/pre-step')[0]
+      const stopping = harness.handlers.get('agent/turn-stopping')[0]
+      const agent = fakeAgent('multi-turn-start-session', project)
+      const prompts = [
+        '任务：构建导出器。约束：保留前导零；禁止写生产数据。',
+        '为什么要保留前导零？',
+        '把列顺序改为 id,name，其他约束不变。',
+        '请实现并测试。',
+      ]
+
+      for (const [index, text] of prompts.entries()) {
+        const turn = index + 1
+        const decision = await preStep(step, agent, [userMessage(`u-${turn}`, text)], 1, turn)
+        assert.equal(decision.messages.length, 1)
+        assert.equal(existsSync(recordFile(project, 'multi-turn-start-session')), false)
+        if (turn < prompts.length) await stopping({ agent, turn, signal: new AbortController().signal })
+      }
+
+      const firstContinuation = await preStep(step, agent, [runtimeMessage('r-1', 'tool output')], 2, 4)
+      assert.equal(firstContinuation.messages.length, 1)
+      assert.equal(existsSync(recordFile(project, 'multi-turn-start-session')), false)
+
+      const activated = await preStep(step, agent, [runtimeMessage('r-2', 'more output')], 3, 4)
+      assert.equal(activated.messages.length, 2, JSON.stringify(diagnosticLines(dshHome)))
+      const record = JSON.parse(readFileSync(recordFile(project, 'multi-turn-start-session'), 'utf8'))
+      assert.equal(
+        record.requirements[0].text,
+        [
+          `User turn 1:\n${prompts[0]}`,
+          `User turn 2:\n${prompts[1]}`,
+          `User turn 3:\n${prompts[2]}`,
+          `User turn 4:\n${prompts[3]}`,
+        ].join('\n\n'),
+      )
+      const injected = activated.messages[1].content[0].text
+      for (const prompt of prompts) assert.ok(injected.includes(prompt))
+      assert.match(injected, /initial-request 是原始用户消息摘录/)
+      assert.match(injected, /不要把整段历史原样当作一条长期要求/)
+      assert.match(injected, /用 replace 把 initial-request 换成其中一条，或 revoke 这个占位/)
+      assert.equal(
+        diagnosticLines(dshHome).filter((line) => line.event === 'guard/auto-start' && line.status === 'created').length,
+        1,
+      )
+      harness.handlers.get('dispose')[0]()
+    })
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a one-call prompt does not create a record from a later turn, including a plugin-driven step', async () => {
   const { root, dshHome, project, hooks } = setupProject()
   try {
     const hook = makeHook(hooks, 'lifecycle', 'lifecycle')
@@ -950,7 +1013,10 @@ test('auto-start leaves a held guard lock untouched and does not overwrite its o
       assert.equal(created.messages.length, 2)
       assert.equal(created.messages[1].source.phase, 'auto-start')
       const record = JSON.parse(readFileSync(file, 'utf8'))
-      assert.equal(record.requirements[0].text, '新任务：记录现在可用。')
+      assert.equal(
+        record.requirements[0].text,
+        'User message 1:\n原始要求：不能覆盖已有记录。\n\nUser message 2:\n新任务：记录现在可用。',
+      )
       harness.handlers.get('dispose')[0]()
     })
   } finally {
