@@ -98,6 +98,19 @@ export function resolveSettings({ env = process.env, home = homedir() } = {}) {
     }
   }
 
+  // DSH is a long-lived workspace and normally uses one session for many
+  // unrelated prompts. Do not spawn Context Guard on every prompt: in the
+  // default mode it runs only after this session has created its own guard
+  // record. Set false to restore the pre-0.3 always-run behavior.
+  let requireGuardState = true
+  if (raw.requireGuardState !== undefined) {
+    if (typeof raw.requireGuardState === 'boolean') {
+      requireGuardState = raw.requireGuardState
+    } else {
+      configProblems.push(`${configFile}: requireGuardState must be a boolean`)
+    }
+  }
+
   const defaultTimeoutSec = Number.isFinite(raw.defaultTimeoutSec) && raw.defaultTimeoutSec > 0
     ? raw.defaultTimeoutSec
     : DEFAULT_TIMEOUT_SEC
@@ -111,6 +124,7 @@ export function resolveSettings({ env = process.env, home = homedir() } = {}) {
     authorizedScripts: resolveAuthorizedScripts(raw, configFile, home, configProblems),
     enabled: typeof raw.enabled === 'boolean' ? raw.enabled : true,
     periodicCheckSteps,
+    requireGuardState,
     defaultTimeoutSec,
     maxOutputBytes,
     diagnostics: typeof raw.diagnostics === 'boolean' ? raw.diagnostics : true,

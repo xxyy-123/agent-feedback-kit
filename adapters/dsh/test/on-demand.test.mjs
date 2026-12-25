@@ -1,0 +1,560 @@
+import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import test from 'node:test'
+import { apply } from '../host.js'
+import {
+  diagnosticLines,
+  fakeAgent,
+  makeContext,
+  makeHook,
+  runtimeMessage,
+  userMessage,
+  waitFor,
+  withDshHome,
+} from './helpers.mjs'
+
+function setupProject() {
+  const root = mkdtempSync(join(tmpdir(), 'afk-on-demand-'))
+  const dshHome = join(root, 'dsh-home')
+  const project = join(root, 'project')
+  const hooks = join(root, 'hooks')
+  mkdirSync(dshHome, { recursive: true })
+  mkdirSync(project, { recursive: true })
+  mkdirSync(hooks, { recursive: true })
+  return { root, dshHome, project, hooks }
+}
+
+function recordFile(project, sessionId) {
+  return join(project, 'work', 'tasks', `guard-${sessionId}`, 'intent.json')
+}
+
+function activate(project, sessionId, content = '{}') {
+  const file = recordFile(project, sessionId)
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, content, 'utf8')
+  return file
+}
+
+async function preStep(handler, agent, messages, step, turn = 1) {
+  return handler(
+    { agent, messages, turn, step, signal: new AbortController().signal },
+    async () => ({ kind: 'enter', messages }),
+  )
+}
+
+test('default on-demand activation is silent without a guard record and stops when it is removed', async () => {
+  const { root, dshHome, project, hooks } = setupProject()
+  try {
+    const hook = makeHook(hooks, 'lifecycle', 'lifecycle')
+    writeFileSync(join(dshHome, 'agent-feedback-kit.json'), JSON.stringify({
+      authorizedScripts: [hook],
+      periodicCheckSteps: 3,
+      defaultTimeoutSec: 5,
+    }), 'utf8')
+
+    await withDshHome(dshHome, async () => {
+      const harness = makeContext()
+      apply(harness.ctx)
+      const created = harness.handlers.get('agent/created')[0]
+      const step = harness.handlers.get('agent/pre-step')[0]
+      const stopping = harness.handlers.get('agent/turn-stopping')[0]
+      const agent = fakeAgent('idle-session', project)
+
+      await created({ agent, source: 'startup', signal: new AbortController().signal })
+      assert.equal(agent.injected.length, 0, 'no startup hook before Context Guard is active')
+      const first = userMessage('u-1', '普通短问答')
+      const firstDecision = await preStep(step, agent, [first], 1)
+      assert.deepEqual(firstDecision.messages, [first])
+      await stopping({ agent, turn: 1, signal: new AbortController().signal })
+      assert.equal(agent.steered.length, 0)
+      assert.equal(diagnosticLines(dshHome).filter((line) => line.event === 'hook').length, 0)
+
+      // Creating this session's real record is the opt-in boundary.
+      activate(project, 'idle-session')
+      const activePrompt = userMessage('u-2', '继续长任务')
+      const activeDecision = await preStep(step, agent, [activePrompt], 2)
+      assert.equal(activeDecision.messages.length, 2)
+      assert.equal(activeDecision.messages[1].source.kind, 'agent-feedback-kit')
+      assert.match(activeDecision.messages[1].content[0].text, /GUARD_USER:继续长任务/)
+
+      // The normal 3-step interval still applies once the record exists.
+      for (let count = 1; count <= 2; count += 1) {
+        const quiet = await preStep(step, agent, [runtimeMessage(`runtime-${count}`, 'work')], 2 + count)
+        assert.equal(quiet.messages.length, 1)
+      }
+      const periodic = await preStep(step, agent, [runtimeMessage('runtime-3', 'work')], 5)
+      assert.equal(periodic.messages.length, 2)
+      assert.equal(periodic.messages[1].source.phase, 'periodic')
+      assert.match(periodic.messages[1].content[0].text, /PERIODIC_CHECK/)
+
+      await stopping({ agent, turn: 2, signal: new AbortController().signal })
+      assert.equal(agent.steered.length, 1)
+      const hookRuns = diagnosticLines(dshHome).filter((line) => line.event === 'hook').length
+
+      // A finished or abandoned record stops future injection immediately.
+      // No cache or old requirement is retained by the adapter.
+      rmSync(dirname(recordFile(project, 'idle-session')), { recursive: true, force: true })
+      const afterRemoval = await preStep(step, agent, [runtimeMessage('runtime-after', 'ordinary work')], 6)
+      assert.equal(afterRemoval.messages.length, 1)
+      assert.equal(afterRemoval.messages[0].source.kind, 'runtime-context')
+      await stopping({ agent, turn: 3, signal: new AbortController().signal })
+      assert.equal(agent.steered.length, 1)
+      assert.equal(diagnosticLines(dshHome).filter((line) => line.event === 'hook').length, hookRuns)
+      harness.handlers.get('dispose')[0]()
+    })
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a subagent cannot activate hooks from its parent session record', async () => {
+  const { root, dshHome, project, hooks } = setupProject()
+  try {
+    const hook = makeHook(hooks, 'lifecycle', 'lifecycle')
+    writeFileSync(join(dshHome, 'agent-feedback-kit.json'), JSON.stringify({
+      authorizedScripts: [hook],
+      periodicCheckSteps: 2,
+      defaultTimeoutSec: 5,
+    }), 'utf8')
+    activate(project, 'parent-session')
+
+    await withDshHome(dshHome, async () => {
+      const harness = makeContext()
+      apply(harness.ctx)
+      const created = harness.handlers.get('agent/created')[0]
+      const step = harness.handlers.get('agent/pre-step')[0]
+      const stopping = harness.handlers.get('agent/turn-stopping')[0]
+      const subagent = fakeAgent('parent-session', project, 'subagent')
+
+      await created({ agent: subagent, source: 'subagent', signal: new AbortController().signal })
+      assert.equal(subagent.injected.length, 0)
+      for (let index = 1; index <= 3; index += 1) {
+        const messages = [userMessage(`u-sub-${index}`, '子任务')]
+        const decision = await preStep(step, subagent, messages, index)
+        assert.deepEqual(decision.messages, messages)
+      }
+      await stopping({ agent: subagent, turn: 1, signal: new AbortController().signal })
+      assert.equal(subagent.steered.length, 0)
+      assert.equal(diagnosticLines(dshHome).filter((line) => line.event === 'hook').length, 0)
+      harness.handlers.get('dispose')[0]()
+    })
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('removing a guard record drops a pending native compaction restoration', async () => {
+  const { root, dshHome, project, hooks } = setupProject()
+  try {
+    const hook = makeHook(hooks, 'lifecycle', 'lifecycle')
+    writeFileSync(join(dshHome, 'agent-feedback-kit.json'), JSON.stringify({
+      authorizedScripts: [hook],
+      periodicCheckSteps: 0,
+      defaultTimeoutSec: 5,
+    }), 'utf8')
+    activate(project, 'compacting-session')
+
+    await withDshHome(dshHome, async () => {
+      const harness = makeContext()
+      apply(harness.ctx)
+      const step = harness.handlers.get('agent/pre-step')[0]
+      const sessionEvent = harness.handlers.get('session/event')[0]
+      const agent = fakeAgent('compacting-session', project)
+
+      await preStep(step, agent, [runtimeMessage('before-compact', 'work')], 1)
+      assert.equal(agent.injected.length, 0)
+
+      // End of native compaction queues PreCompact + SessionStart(compact)
+      // guidance. The guard record is then removed before that automatic
+      // delivery can be claimed by the next model step.
+      sessionEvent(agent.session, {
+        type: 'compaction/start', data: { compactionId: 'removed-guard', turn: 1 },
+      })
+      sessionEvent(agent.session, {
+        type: 'compaction/end', data: { compactionId: 'removed-guard', turn: 1 },
+      })
+      rmSync(dirname(recordFile(project, 'compacting-session')), { recursive: true, force: true })
+
+      const afterRemoval = [runtimeMessage('after-removal', 'ordinary work')]
+      const inactive = await preStep(step, agent, afterRemoval, 2)
+      assert.deepEqual(inactive.messages, afterRemoval)
+      assert.equal(agent.injected.length, 0)
+
+      // Recreating a record later must not resurrect the previous guard's
+      // already-computed compaction output.
+      activate(project, 'compacting-session')
+      const afterReactivate = await preStep(step, agent, afterRemoval, 3)
+      assert.deepEqual(afterReactivate.messages, afterRemoval)
+      assert.equal(agent.injected.length, 0)
+
+      // Let both already-started hook children exit before removing the
+      // temporary cwd (Windows cannot delete a directory they still use).
+      await waitFor(() => {
+        const hooks = diagnosticLines(dshHome).filter((line) => line.event === 'hook')
+        return hooks.some((line) => line.hookEvent === 'PreCompact')
+          && hooks.some((line) => line.hookEvent === 'SessionStart' && line.source === 'compact')
+      })
+      harness.handlers.get('dispose')[0]()
+    })
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('queued adapter messages from an old guard record epoch are withdrawn or filtered', async () => {
+  const { root, dshHome, project, hooks } = setupProject()
+  try {
+    const hook = makeHook(hooks, 'lifecycle', 'lifecycle')
+    writeFileSync(join(dshHome, 'agent-feedback-kit.json'), JSON.stringify({
+      authorizedScripts: [hook],
+      periodicCheckSteps: 0,
+      defaultTimeoutSec: 5,
+    }), 'utf8')
+
+    await withDshHome(dshHome, async () => {
+      const harness = makeContext()
+      apply(harness.ctx)
+      const created = harness.handlers.get('agent/created')[0]
+      const step = harness.handlers.get('agent/pre-step')[0]
+
+      // A DSH inject is durable: the startup message may be claimed by the
+      // next model step even if the record was recreated before that step.
+      activate(project, 'recreated-session')
+      const recreated = fakeAgent('recreated-session', project)
+      await created({
+        agent: recreated, source: 'startup', signal: new AbortController().signal,
+      })
+      assert.equal(recreated.inbox.nextStep.length, 1)
+      rmSync(dirname(recordFile(project, 'recreated-session')), { recursive: true, force: true })
+      activate(project, 'recreated-session', '{"generation":2,"new":"record"}')
+
+      // This is what DSH's next model step would claim from its inbox. The
+      // startup message carries the first record's epoch and must be filtered.
+      const afterRecreate = runtimeMessage('after-recreate', 'new record epoch')
+      const claimed = [...recreated.inbox.nextStep, afterRecreate]
+      recreated.inbox.nextStep.length = 0
+      const recreatedDecision = await preStep(step, recreated, claimed, 1)
+      assert.deepEqual(recreatedDecision.messages, [afterRecreate])
+
+      // If the deletion is observed before that claim, the durable inbox
+      // entry itself is withdrawn as well, so DSH never hands it to a step.
+      activate(project, 'removed-session')
+      const removed = fakeAgent('removed-session', project)
+      await created({
+        agent: removed, source: 'startup', signal: new AbortController().signal,
+      })
+      // Two stale entries next to each other exercise removal from a live
+      // array: splicing during a naive forward iteration skips the second.
+      const secondStale = structuredClone(removed.inbox.nextStep[0])
+      secondStale.id = 'second-stale-startup'
+      removed.inbox.nextStep.push(secondStale)
+      assert.equal(removed.inbox.nextStep.length, 2)
+      rmSync(dirname(recordFile(project, 'removed-session')), { recursive: true, force: true })
+      const ordinaryWork = runtimeMessage('after-removal', 'ordinary work')
+      const removedDecision = await preStep(step, removed, [ordinaryWork], 1)
+      assert.deepEqual(removedDecision.messages, [ordinaryWork])
+      assert.equal(removed.inbox.nextStep.length, 0)
+      harness.handlers.get('dispose')[0]()
+    })
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('recreating a guard record during compaction drops the pending restoration', async () => {
+  const { root, dshHome, project, hooks } = setupProject()
+  try {
+    const hook = makeHook(hooks, 'lifecycle', 'lifecycle')
+    writeFileSync(join(dshHome, 'agent-feedback-kit.json'), JSON.stringify({
+      authorizedScripts: [hook],
+      periodicCheckSteps: 0,
+      defaultTimeoutSec: 5,
+    }), 'utf8')
+    activate(project, 'epoch-compaction')
+
+    await withDshHome(dshHome, async () => {
+      const harness = makeContext()
+      apply(harness.ctx)
+      const step = harness.handlers.get('agent/pre-step')[0]
+      const sessionEvent = harness.handlers.get('session/event')[0]
+      const agent = fakeAgent('epoch-compaction', project)
+      await preStep(step, agent, [runtimeMessage('before', 'work')], 1)
+
+      sessionEvent(agent.session, {
+        type: 'compaction/start', data: { compactionId: 'recreated', turn: 1 },
+      })
+      sessionEvent(agent.session, {
+        type: 'compaction/end', data: { compactionId: 'recreated', turn: 1 },
+      })
+
+      // Recreate without first running an inactive step. The next step starts
+      // before the 30 ms flush timer and must invalidate the old pending text.
+      rmSync(dirname(recordFile(project, 'epoch-compaction')), { recursive: true, force: true })
+      activate(project, 'epoch-compaction', '{"generation":2,"new":"record"}')
+      const after = [runtimeMessage('after', 'new record epoch')]
+      const inactive = await preStep(step, agent, after, 2)
+      assert.deepEqual(inactive.messages, after)
+      assert.equal(agent.injected.length, 0)
+
+      // Let the pre-compaction child finish; no delayed SessionStart output
+      // may reappear for the recreated record.
+      await waitFor(() => diagnosticLines(dshHome).some((line) => (
+        line.event === 'hook' && line.hookEvent === 'PreCompact'
+      )))
+      await new Promise((resolvePromise) => setTimeout(resolvePromise, 100))
+      assert.equal(agent.injected.length, 0)
+      harness.handlers.get('dispose')[0]()
+    })
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('slow startup, Stop, and compaction hooks cannot deliver after their record is replaced', async () => {
+  const { root, dshHome, project, hooks } = setupProject()
+  const markers = join(root, 'markers')
+  mkdirSync(markers, { recursive: true })
+  try {
+    const hook = join(hooks, 'slow-lifecycle.mjs')
+    writeFileSync(hook, [
+      'import { writeFileSync } from "node:fs"',
+      'import { join } from "node:path"',
+      'let raw = ""',
+      'for await (const chunk of process.stdin) raw += chunk',
+      'const input = JSON.parse(raw)',
+      `const markerDir = ${JSON.stringify(markers)}`,
+      'const marker = input.hook_event_name === "SessionStart" && input.source === "compact" ? "sessionstart-compact" : input.hook_event_name === "SessionStart" ? "sessionstart-startup" : input.hook_event_name === "Stop" ? "stop" : input.hook_event_name',
+      'writeFileSync(join(markerDir, `${marker}.started`), "", "utf8")',
+      'Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250)',
+      'function out(value) { process.stdout.write(`${JSON.stringify(value)}\\n`) }',
+      'if (input.hook_event_name === "SessionStart") out({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: `OLD_SESSION:${input.source}` } })',
+      'else if (input.hook_event_name === "PreCompact") out({ systemMessage: "OLD_PRECOMPACT" })',
+      'else if (input.hook_event_name === "Stop") out({ decision: "block", reason: "OLD_STOP" })',
+      'else if (input.hook_event_name === "UserPromptSubmit") out({ systemMessage: "OLD_PROMPT_SUBMIT" })',
+      'else out({})',
+    ].join('\n'), 'utf8')
+    writeFileSync(join(dshHome, 'agent-feedback-kit.json'), JSON.stringify({
+      authorizedScripts: [hook],
+      periodicCheckSteps: 0,
+      defaultTimeoutSec: 5,
+    }), 'utf8')
+    activate(project, 'slow-session')
+
+    await withDshHome(dshHome, async () => {
+      const harness = makeContext()
+      apply(harness.ctx)
+      const created = harness.handlers.get('agent/created')[0]
+      const step = harness.handlers.get('agent/pre-step')[0]
+      const stopping = harness.handlers.get('agent/turn-stopping')[0]
+      const sessionEvent = harness.handlers.get('session/event')[0]
+      const agent = fakeAgent('slow-session', project)
+
+      // In-flight startup from record epoch #1.
+      const startup = created({
+        agent, source: 'startup', signal: new AbortController().signal,
+      })
+      await waitFor(() => existsSync(join(markers, 'sessionstart-startup.started')))
+      rmSync(dirname(recordFile(project, 'slow-session')), { recursive: true, force: true })
+      activate(project, 'slow-session', '{"generation":2,"new":"record"}')
+      await startup
+      assert.equal(agent.injected.length, 0)
+
+      // In-flight UserPromptSubmit from record epoch #2. The user's own
+      // message must survive, but the hook output generated for the replaced
+      // record must not be appended after its child eventually exits.
+      const user = userMessage('u-slow', 'original prompt')
+      const promptRun = preStep(step, agent, [user], 1)
+      await waitFor(() => existsSync(join(markers, 'UserPromptSubmit.started')))
+      rmSync(dirname(recordFile(project, 'slow-session')), { recursive: true, force: true })
+      activate(project, 'slow-session', '{"generation":3,"new":"record"}')
+      const promptDecision = await promptRun
+      assert.deepEqual(promptDecision.messages, [user])
+      assert.equal(agent.steered.length, 0)
+
+      // In-flight Stop from record epoch #3. The hook still returns "block"
+      // after the user has replaced the record; the adapter must not steer.
+      const stopRun = stopping({
+        agent, turn: 1, signal: new AbortController().signal,
+      })
+      await waitFor(() => existsSync(join(markers, 'stop.started')))
+      rmSync(dirname(recordFile(project, 'slow-session')), { recursive: true, force: true })
+      activate(project, 'slow-session', '{"generation":4,"new":"record"}')
+      await stopRun
+      assert.equal(agent.steered.length, 0)
+      assert.equal(agent.inbox.nextStep.length, 0)
+
+      // In-flight native compaction restoration from record epoch #4. The
+      // timer has already claimed the delivery while its SessionStart hook
+      // runs, so this specifically checks the post-await epoch guard.
+      sessionEvent(agent.session, {
+        type: 'compaction/start', data: { compactionId: 'slow-restore', turn: 2 },
+      })
+      sessionEvent(agent.session, {
+        type: 'compaction/end', data: { compactionId: 'slow-restore', turn: 2 },
+      })
+      await waitFor(() => existsSync(join(markers, 'sessionstart-compact.started')))
+      rmSync(dirname(recordFile(project, 'slow-session')), { recursive: true, force: true })
+      activate(project, 'slow-session', '{"generation":5,"new":"record"}')
+      await waitFor(() => diagnosticLines(dshHome).some((line) => (
+        line.event === 'hook' && line.hookEvent === 'SessionStart' && line.source === 'compact'
+      )))
+      await new Promise((resolvePromise) => setTimeout(resolvePromise, 100))
+      assert.equal(agent.injected.length, 0)
+      harness.handlers.get('dispose')[0]()
+    })
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('disposing an agent cancels its pending compaction restoration', async () => {
+  const { root, dshHome, project, hooks } = setupProject()
+  try {
+    const hook = makeHook(hooks, 'lifecycle', 'lifecycle')
+    writeFileSync(join(dshHome, 'agent-feedback-kit.json'), JSON.stringify({
+      authorizedScripts: [hook],
+      periodicCheckSteps: 0,
+      defaultTimeoutSec: 5,
+    }), 'utf8')
+    activate(project, 'disposed-compaction')
+
+    await withDshHome(dshHome, async () => {
+      const harness = makeContext()
+      apply(harness.ctx)
+      const step = harness.handlers.get('agent/pre-step')[0]
+      const sessionEvent = harness.handlers.get('session/event')[0]
+      const disposed = harness.handlers.get('agent/disposed')[0]
+      const agent = fakeAgent('disposed-compaction', project)
+      await preStep(step, agent, [runtimeMessage('before', 'work')], 1)
+
+      sessionEvent(agent.session, {
+        type: 'compaction/start', data: { compactionId: 'disposed', turn: 1 },
+      })
+      sessionEvent(agent.session, {
+        type: 'compaction/end', data: { compactionId: 'disposed', turn: 1 },
+      })
+      disposed({ agent })
+
+      await waitFor(() => {
+        const lines = diagnosticLines(dshHome).filter((line) => line.event === 'hook')
+        return lines.some((line) => line.hookEvent === 'PreCompact')
+          && lines.some((line) => line.hookEvent === 'SessionStart' && line.source === 'compact')
+      })
+      await new Promise((resolvePromise) => setTimeout(resolvePromise, 100))
+      assert.equal(agent.injected.length, 0)
+      harness.handlers.get('dispose')[0]()
+    })
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a retracted undelivered Stop does not consume the next record epoch stop latch', async () => {
+  const { root, dshHome, project, hooks } = setupProject()
+  try {
+    const hook = makeHook(hooks, 'lifecycle', 'lifecycle')
+    writeFileSync(join(dshHome, 'agent-feedback-kit.json'), JSON.stringify({
+      authorizedScripts: [hook],
+      periodicCheckSteps: 0,
+      defaultTimeoutSec: 5,
+    }), 'utf8')
+    activate(project, 'stop-epoch')
+
+    await withDshHome(dshHome, async () => {
+      const harness = makeContext()
+      apply(harness.ctx)
+      const step = harness.handlers.get('agent/pre-step')[0]
+      const stopping = harness.handlers.get('agent/turn-stopping')[0]
+      const agent = fakeAgent('stop-epoch', project)
+
+      await preStep(step, agent, [runtimeMessage('start', 'work')], 1)
+      await stopping({ agent, turn: 1, signal: new AbortController().signal })
+      assert.equal(agent.steered.length, 1)
+      const firstRevision = agent.steered[0].source.recordRevision
+      assert.equal(agent.inbox.nextStep.length, 1)
+
+      // Replace the record before DSH claims the Stop message. The old
+      // message is filtered from this step, and its one-continuation latch
+      // must not silence the new record epoch on the same turn.
+      rmSync(dirname(recordFile(project, 'stop-epoch')), { recursive: true, force: true })
+      activate(project, 'stop-epoch', '{"generation":2,"new":"record"}')
+      const claimed = [...agent.inbox.nextStep]
+      agent.inbox.nextStep.length = 0
+      const after = await preStep(step, agent, claimed, 2)
+      assert.equal(after.messages.length, 0)
+      assert.equal(agent.inbox.nextStep.length, 0)
+
+      await stopping({ agent, turn: 1, signal: new AbortController().signal })
+      assert.equal(agent.steered.length, 2)
+      assert.notEqual(agent.steered[1].source.recordRevision, firstRevision)
+      harness.handlers.get('dispose')[0]()
+    })
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('one pre-step claims every pending compaction delivery exactly once', async () => {
+  const { root, dshHome, project, hooks } = setupProject()
+  try {
+    // Delay both children past the 30 ms flush timer. Without this, a fast
+    // machine can finish the first hook before the second timer fires and
+    // would not exercise the claim/await race.
+    const hook = join(hooks, 'slow-compaction.mjs')
+    writeFileSync(hook, [
+      'let raw = ""',
+      'for await (const chunk of process.stdin) raw += chunk',
+      'const input = JSON.parse(raw)',
+      'Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250)',
+      'function out(value) { process.stdout.write(`${JSON.stringify(value)}\\n`) }',
+      'if (input.hook_event_name === "SessionStart") out({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: "OLD_COMPACTION_RESTORE" } })',
+      'else if (input.hook_event_name === "PreCompact") out({ systemMessage: "OLD_PRECOMPACT" })',
+      'else out({})',
+    ].join('\n'), 'utf8')
+    writeFileSync(join(dshHome, 'agent-feedback-kit.json'), JSON.stringify({
+      authorizedScripts: [hook],
+      periodicCheckSteps: 0,
+      defaultTimeoutSec: 5,
+    }), 'utf8')
+    activate(project, 'two-compactions')
+
+    await withDshHome(dshHome, async () => {
+      const harness = makeContext()
+      apply(harness.ctx)
+      const step = harness.handlers.get('agent/pre-step')[0]
+      const sessionEvent = harness.handlers.get('session/event')[0]
+      const agent = fakeAgent('two-compactions', project)
+      await preStep(step, agent, [runtimeMessage('initial', 'work')], 1)
+
+      // Two pending deliveries in the same event-loop turn. While the first
+      // delivery is awaited, the second timer must not also inject it.
+      for (const compactionId of ['first-compaction', 'second-compaction']) {
+        sessionEvent(agent.session, {
+          type: 'compaction/start', data: { compactionId, turn: 1 },
+        })
+        sessionEvent(agent.session, {
+          type: 'compaction/end', data: { compactionId, turn: 1 },
+        })
+      }
+      const after = await preStep(step, agent, [runtimeMessage('after', 'work')], 2)
+      const restored = after.messages.filter((message) => (
+        message.source?.kind === 'agent-feedback-kit' && message.source.phase === 'compact'
+      ))
+      assert.equal(restored.length, 2, 'each compaction contributes exactly one decision message')
+      assert.equal(agent.injected.length, 0, 'no claimed delivery is also injected by its timer')
+
+      await waitFor(() => {
+        const lines = diagnosticLines(dshHome).filter((line) => line.event === 'hook')
+        return lines.filter((line) => line.hookEvent === 'PreCompact').length >= 2
+          && lines.filter((line) => line.hookEvent === 'SessionStart' && line.source === 'compact').length >= 2
+      })
+      await new Promise((resolvePromise) => setTimeout(resolvePromise, 100))
+      assert.equal(agent.injected.length, 0)
+      harness.handlers.get('dispose')[0]()
+    })
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})

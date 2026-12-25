@@ -37,13 +37,34 @@ export function makeContext() {
 }
 
 export function fakeAgent(id, cwd, origin = 'root') {
+  const inbox = {
+    nextStep: [],
+    nextTurn: [],
+    remove(messageId) {
+      for (const key of ['nextStep', 'nextTurn']) {
+        const index = this[key].findIndex((message) => message.id === messageId)
+        if (index >= 0) {
+          this[key].splice(index, 1)
+          return true
+        }
+      }
+      return false
+    },
+  }
   return {
     id,
     session: { id, header: { cwd, origin } },
     injected: [],
     steered: [],
-    inject(message) { this.injected.push(message) },
-    steer(message) { this.steered.push(message) },
+    inbox,
+    inject(message) {
+      this.injected.push(message)
+      inbox.nextStep.push(message)
+    },
+    steer(message) {
+      this.steered.push(message)
+      inbox.nextStep.push(message)
+    },
   }
 }
 
