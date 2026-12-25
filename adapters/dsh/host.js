@@ -1,5 +1,14 @@
 import { createHash } from 'node:crypto'
-import { appendFileSync, mkdirSync, statSync } from 'node:fs'
+import {
+  appendFileSync,
+  lstatSync,
+  mkdirSync,
+  renameSync,
+  rmSync,
+  rmdirSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 import {
   PLUGIN_NAME,
@@ -12,9 +21,33 @@ import {
 } from './bridge.js'
 
 export const name = PLUGIN_NAME
-export const VERSION = '0.3.0'
+export const VERSION = '0.4.1'
 
 const COMPACTION_FLUSH_DELAY_MS = 30
+const AUTO_START_AFTER_STEPS = 2
+const AUTO_START_REQUIREMENT_ID = 'initial-request'
+const AUTO_START_SOURCE = 'user prompt (auto-start)'
+const AUTO_START_GUIDANCE = '这条记录由 DSH 自动创建：initial-request 是原始用户消息摘录，不是已经拆分或确认的需求表。先 restore，再按最新有效范围整理：将长期有效的约束逐条 add（每条可独立验收），用 replace 把 initial-request 换成其中一条，或 revoke 这个占位；不要把整段历史原样当作一条长期要求。完成后更新 progress 和 next，再对照有效约束继续工作。'
+
+function clearAutoStartWindow(state) {
+  state.autoStartSteps = 0
+  state.autoStartTurn = null
+}
+
+function clearAutoStart(state) {
+  clearAutoStartWindow(state)
+  state.autoStartMessages.length = 0
+}
+
+function autoStartText(messages) {
+  if (messages.length === 1) return messages[0].text
+  const sameTurn = messages.every((message) => message.turn === messages[0].turn)
+  return messages
+    .map((message, index) => sameTurn
+      ? `User message ${index + 1}:\n${message.text}`
+      : `User turn ${message.turn}:\n${message.text}`)
+    .join('\n\n')
+}
 
 function errorText(error) {
   return error instanceof Error ? error.message : String(error)
@@ -84,7 +117,18 @@ export function apply(ctx) {
     if (!key) return undefined
     let state = states.get(key)
     if (!state) {
-      state = { key, agent, stopTurn: null, pendingCompactions: [], modelSteps: 0 }
+      state = {
+        key,
+        agent,
+        stopTurn: null,
+        pendingCompactions: [],
+        modelSteps: 0,
+        // Admitted user text before this session has a guard record. Kept in
+        // memory until a turn does enough work to need a durable record.
+        autoStartMessages: [],
+        autoStartSteps: 0,
+        autoStartTurn: null,
+      }
       states.set(key, state)
     } else {
       state.agent = agent
@@ -110,14 +154,19 @@ export function apply(ctx) {
   // guard epoch; a pre-step or hook that began under the old file must not
   // deliver its result into the new one. Include change/birth time and the
   // platform file identity so an in-place rewrite is also a different epoch.
-  function guardRecordRevision(agent) {
+  function guardRecordPath(agent) {
     if (agent?.session?.header?.origin === 'subagent') return null
     const sessionId = sessionIdOf(agent)
     const cwd = cwdOf(agent)
     if (typeof sessionId !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(sessionId)) return null
     if (!isAbsolute(cwd)) return null
+    return join(cwd, 'work', 'tasks', `guard-${sessionId}`, 'intent.json')
+  }
+
+  function guardRecordRevision(agent) {
+    const path = guardRecordPath(agent)
+    if (!path) return null
     try {
-      const path = join(cwd, 'work', 'tasks', `guard-${sessionId}`, 'intent.json')
       const stat = statSync(path, { bigint: true })
       if (!stat.isFile()) return null
       const identity = [
@@ -131,6 +180,62 @@ export function apply(ctx) {
       return createHash('sha256').update(identity).digest('hex').slice(0, 24)
     } catch {
       return null
+    }
+  }
+
+  function hasAuthorizedScript(settings) {
+    return settings.authorizedScripts.some((script) => {
+      try { return statSync(script).isFile() } catch { return false }
+    })
+  }
+
+  // The user messages received before activation are the only input the
+  // adapter starts from. It does not extract, rewrite, or summarize actual
+  // requirement text: the prompt is stored as one initial requirement, and
+  // the real Context Guard hook is asked to review it once the task has used
+  // at least two tool continuations. The record is a normal Context Guard
+  // record that guard.cjs can restore, edit, verify, and audit.
+  //
+  // Use the same per-record lock as guard.cjs. Otherwise a concurrent
+  // guard.cjs init could observe no file while this adapter writes directly,
+  // then rename its own result over the newly created record.
+  function createAutoStartRecord(agent, prompt) {
+    const path = guardRecordPath(agent)
+    if (!path) throw new Error('root session without a valid record path')
+    const at = new Date().toISOString()
+    const record = {
+      version: 1,
+      requirements: [{
+        id: AUTO_START_REQUIREMENT_ID,
+        text: prompt,
+        source: AUTO_START_SOURCE,
+        status: 'active',
+        evidence: '',
+      }],
+      progress: '',
+      next: '',
+      history: [
+        { op: 'init', args: [], at },
+        { op: 'add', args: [AUTO_START_REQUIREMENT_ID, prompt, AUTO_START_SOURCE], at },
+      ],
+    }
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+    const lock = `${path}.lock`
+    const temp = join(lock, 'pending')
+    try {
+      mkdirSync(lock, { mode: 0o700 })
+    } catch (error) {
+      if (error?.code === 'EEXIST') return 'busy'
+      throw error
+    }
+    try {
+      if (lstatSync(path, { throwIfNoEntry: false })) return 'existing'
+      writeFileSync(temp, `${JSON.stringify(record, null, 2)}\n`, { encoding: 'utf8', flag: 'wx', mode: 0o600 })
+      renameSync(temp, path)
+      return 'created'
+    } finally {
+      rmSync(temp, { force: true })
+      rmdirSync(lock)
     }
   }
 
@@ -343,6 +448,7 @@ export function apply(ctx) {
 
     const additions = []
     let revision = null
+    let activationPrompt = null
     try {
       const settings = resolveSettings()
       revision = activationRevision(agent, settings)
@@ -350,16 +456,62 @@ export function apply(ctx) {
       // claimed these messages; returning the decision unchanged would show
       // an inactive or replaced record's restore text to the model.
       decision = keepCurrentDeliveries(state, decision, revision)
+      const incoming = Array.isArray(decision.messages) ? decision.messages : []
+      const userMessages = incoming.filter(isRealUserMessage)
       if (revision === null) {
         state.modelSteps = 0
         state.stopTurn = null
         discardCompactionState(state)
-        return decision
+        if (settings.enabled && settings.autoStart && hasAuthorizedScript(settings) && guardRecordPath(agent) !== null) {
+          if (userMessages.length) {
+            const prompts = userMessages
+              .map((message) => extractPromptText(message))
+              .filter((text) => typeof text === 'string' && text.trim())
+            for (const text of prompts) {
+              state.autoStartMessages.push({ turn: payload.turn, text })
+            }
+            clearAutoStartWindow(state)
+            if (prompts.length) state.autoStartTurn = payload.turn
+          } else if (state.autoStartTurn !== null) {
+            if (state.autoStartTurn !== payload.turn) {
+              clearAutoStartWindow(state)
+            } else {
+              state.autoStartSteps += 1
+              if (state.autoStartSteps >= AUTO_START_AFTER_STEPS) {
+                const candidate = autoStartText(state.autoStartMessages)
+                try {
+                  const status = createAutoStartRecord(agent, candidate)
+                  record({ event: 'guard/auto-start', status })
+                  if (status === 'created') {
+                    activationPrompt = candidate
+                    clearAutoStart(state)
+                  } else {
+                    // A concurrent creator owns the record; do not imply that
+                    // this candidate was saved as its initial request.
+                    clearAutoStartWindow(state)
+                  }
+                } catch (error) {
+                  record({
+                    event: 'guard/auto-start',
+                    status: 'error',
+                    level: 'warn',
+                    error: errorText(error),
+                  })
+                  clearAutoStartWindow(state)
+                }
+                // One attempt per user prompt. A failed write does not spin on
+                // later model steps; a later real prompt may try again.
+              }
+            }
+          }
+        }
+        revision = activationRevision(agent, settings)
+        if (revision === null) return decision
+      } else if (state.autoStartMessages.length || state.autoStartTurn !== null) {
+        clearAutoStart(state)
       }
 
-      const incoming = Array.isArray(decision.messages) ? decision.messages : []
-      const userMessages = incoming.filter(isRealUserMessage)
-      if (userMessages.length) state.stopTurn = null
+      if (userMessages.length || activationPrompt !== null) state.stopTurn = null
 
       // An idle or unrelated DSH session must not pay for a hook process on
       // every prompt. A real Context Guard record is the opt-in boundary.
@@ -378,7 +530,7 @@ export function apply(ctx) {
       // same call; both reset the interval.
       let periodicDue = false
       let periodicCounter = 0
-      if (userMessages.length || compactedAdditions.length) {
+      if (userMessages.length || compactedAdditions.length || activationPrompt !== null) {
         state.modelSteps = 0
       } else if (settings.periodicCheckSteps > 0) {
         state.modelSteps += 1
@@ -391,8 +543,9 @@ export function apply(ctx) {
         state.modelSteps = 0
       }
 
-      // Only real user messages reach this array, and the inbox claims each
-      // one once. Injected hook/runtime messages are deliberately ignored.
+      // Only admitted client prompts reach this array, and the inbox claims
+      // each one once. Injected hook/runtime and synthetic user-role messages
+      // are deliberately ignored.
       for (const message of userMessages) {
         const input = {
           ...baseInput(agent, 'UserPromptSubmit'),
@@ -407,6 +560,24 @@ export function apply(ctx) {
             eventName: 'UserPromptSubmit',
             text: result.texts.join('\n\n'),
             meta: { recordRevision: revision },
+          })
+        }
+      }
+
+      if (activationPrompt !== null && !aborted(payload.signal)) {
+        const input = {
+          ...baseInput(agent, 'UserPromptSubmit'),
+          prompt: activationPrompt,
+        }
+        const result = await executeHooks('UserPromptSubmit', input, settings)
+        recordHookRun('UserPromptSubmit', result, { phase: 'auto-start' })
+        if (aborted(payload.signal)) return decision
+        if (!currentRevision(agent, revision)) return keepCurrentDeliveries(state, decision)
+        if (result.texts.length) {
+          additions.push({
+            eventName: 'UserPromptSubmit',
+            text: [...result.texts, AUTO_START_GUIDANCE].join('\n\n'),
+            meta: { phase: 'auto-start', recordRevision: revision },
           })
         }
       }
@@ -455,6 +626,7 @@ export function apply(ctx) {
     if (!agent || aborted(signal)) return
     const state = stateFor(agent)
     if (!state) return
+    clearAutoStartWindow(state)
     try {
       const settings = resolveSettings()
       const revision = activationRevision(agent, settings)
@@ -591,6 +763,7 @@ export function apply(ctx) {
     status: 'ok',
     version: VERSION,
     enabled: boot.enabled,
+    autoStart: boot.autoStart,
     requireGuardState: boot.requireGuardState,
     authorizedScripts: boot.authorizedScripts.length,
     periodicCheckSteps: boot.periodicCheckSteps,

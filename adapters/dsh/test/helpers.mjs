@@ -72,7 +72,9 @@ export function userMessage(id, text) {
   return {
     id,
     role: 'user',
-    source: { kind: 'user' },
+    // The public controller gives each admitted user prompt an rpcId. Tests
+    // use the message id as that submission identity.
+    source: { kind: 'user', rpcId: id },
     content: [{ type: 'text', text }],
   }
 }

@@ -111,6 +111,18 @@ export function resolveSettings({ env = process.env, home = homedir() } = {}) {
     }
   }
 
+  // A root task that needs a second model step (normally because it used a
+  // tool) gets a normal Context Guard record for its initial prompt. A plain
+  // one-call answer never reaches this path. Set false for strict manual opt-in.
+  let autoStart = true
+  if (raw.autoStart !== undefined) {
+    if (typeof raw.autoStart === 'boolean') {
+      autoStart = raw.autoStart
+    } else {
+      configProblems.push(`${configFile}: autoStart must be a boolean`)
+    }
+  }
+
   const defaultTimeoutSec = Number.isFinite(raw.defaultTimeoutSec) && raw.defaultTimeoutSec > 0
     ? raw.defaultTimeoutSec
     : DEFAULT_TIMEOUT_SEC
@@ -125,6 +137,7 @@ export function resolveSettings({ env = process.env, home = homedir() } = {}) {
     enabled: typeof raw.enabled === 'boolean' ? raw.enabled : true,
     periodicCheckSteps,
     requireGuardState,
+    autoStart,
     defaultTimeoutSec,
     maxOutputBytes,
     diagnostics: typeof raw.diagnostics === 'boolean' ? raw.diagnostics : true,
@@ -432,16 +445,39 @@ export function createHookMessage(eventName, text, meta = {}) {
   }
 }
 
+const DSH_TIMELINE_USER_PREFIXES = [
+  'Continue task tree ',
+  'User removed task tree ',
+]
+
 export function isRealUserMessage(message) {
-  return message?.role === 'user' && message?.source?.kind === 'user'
+  if (message?.role !== 'user' || message?.source?.kind !== 'user') return false
+  // Web/controller prompts carry a non-empty rpcId. The headless CLI prompt
+  // path does not add that field to the durable message, so a missing rpcId
+  // alone cannot mean "not a user" (observed in a real DSH 0.3.0-rc.5 run).
+  if ('rpcId' in message.source) {
+    return typeof message.source.rpcId === 'string' && message.source.rpcId.length > 0
+  }
+  // DSH's timeline plugin creates a few user-role notices with
+  // source.kind === 'user' and no rpcId. Its continuation/removal templates
+  // have fixed, machine-generated prefixes; do not save those as requirements
+  // or let them replace an earlier real prompt in the rpcId-less CLI path.
+  // DSH's other synthetic messages use distinct source kinds and fail above.
+  const text = extractPromptText(message)
+  return !DSH_TIMELINE_USER_PREFIXES.some((prefix) => text.startsWith(prefix))
 }
 
 export function extractPromptText(message) {
   const content = message?.content
   if (typeof content === 'string') return content
   if (!Array.isArray(content)) return ''
-  return content
-    .filter((part) => part?.type === 'text' && typeof part.text === 'string')
-    .map((part) => part.text)
-    .join('\n')
+  const text = []
+  for (const part of content) {
+    if (part?.type === 'text' && typeof part.text === 'string') text.push(part.text)
+    // The guard record can hold only text. Never drop an attachment silently:
+    // leave a visible marker instead of claiming that the record contains the
+    // original binary content.
+    else if (typeof part?.type === 'string' && part.type) text.push(`[attachment: ${part.type}]`)
+  }
+  return text.join('\n')
 }

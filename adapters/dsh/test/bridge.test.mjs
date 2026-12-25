@@ -72,6 +72,7 @@ test('resolveSettings uses only DSH-owned config and defaults to no executable s
     assert.equal(base.periodicCheckSteps, DEFAULT_PERIODIC_CHECK_STEPS)
     assert.equal(base.periodicCheckSteps, 15)
     assert.equal(base.requireGuardState, true)
+    assert.equal(base.autoStart, true)
     assert.equal(base.defaultTimeoutSec, 10)
     assert.equal(base.diagnostics, true)
     assert.equal(base.diagnosticsFile, join(dshHome, 'agent-feedback-kit', 'diagnostics.jsonl'))
@@ -85,6 +86,7 @@ test('resolveSettings uses only DSH-owned config and defaults to no executable s
       hooksFile: '../hooks.json',
       periodicCheckSteps: 0,
       requireGuardState: false,
+      autoStart: false,
       defaultTimeoutSec: 0.25,
       maxOutputBytes: 2048,
       diagnostics: false,
@@ -97,6 +99,7 @@ test('resolveSettings uses only DSH-owned config and defaults to no executable s
     ])
     assert.equal(configured.periodicCheckSteps, 0)
     assert.equal(configured.requireGuardState, false)
+    assert.equal(configured.autoStart, false)
     assert.equal(configured.defaultTimeoutSec, 0.25)
     assert.equal(configured.maxOutputBytes, 2048)
     assert.equal(configured.diagnostics, false)
@@ -109,6 +112,11 @@ test('resolveSettings uses only DSH-owned config and defaults to no executable s
     const badActivation = resolveSettings({ env: { DSH_HOME: dshHome }, home })
     assert.equal(badActivation.requireGuardState, true)
     assert.ok(badActivation.configProblems.some((line) => /requireGuardState must be a boolean/.test(line)))
+
+    writeFileSync(join(dshHome, 'agent-feedback-kit.json'), JSON.stringify({ autoStart: 'yes' }), 'utf8')
+    const badAutoStart = resolveSettings({ env: { DSH_HOME: dshHome }, home })
+    assert.equal(badAutoStart.autoStart, true)
+    assert.ok(badAutoStart.configProblems.some((line) => /autoStart must be a boolean/.test(line)))
 
     writeFileSync(join(dshHome, 'agent-feedback-kit.json'), '{ broken', 'utf8')
     const broken = resolveSettings({ env: { DSH_HOME: dshHome }, home })
@@ -142,12 +150,17 @@ test('hook output parser and text extraction helpers', () => {
   assert.deepEqual(hookOutputTexts('Stop', { decision: 'block' }), ['Stop hook requested another step.'])
 
   assert.deepEqual(dedupeTexts(['a', '', 'a', 'b', '  ']), ['a', 'b'])
-  assert.equal(extractPromptText({ content: [{ type: 'text', text: 'a' }, { type: 'image' }, { type: 'text', text: 'b' }] }), 'a\nb')
+  assert.equal(extractPromptText({ content: [{ type: 'text', text: 'a' }, { type: 'image' }, { type: 'text', text: 'b' }] }), 'a\n[attachment: image]\nb')
   assert.equal(extractPromptText({ content: 'plain' }), 'plain')
-  assert.equal(isRealUserMessage({ role: 'user', source: { kind: 'user' } }), true)
+  assert.equal(isRealUserMessage({ role: 'user', source: { kind: 'user', rpcId: 'request-1' } }), true)
+  assert.equal(isRealUserMessage({ role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '读这个文件' }] }), true)
+  assert.equal(isRealUserMessage({ role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Continue task tree "Demo" (tree-1) from its saved progress.' }] }), false)
+  assert.equal(isRealUserMessage({ role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'User removed task tree "Demo" (tree-1) from this session.' }] }), false)
+  assert.equal(isRealUserMessage({ role: 'user', source: { kind: 'user', rpcId: '' } }), false)
+  assert.equal(isRealUserMessage({ role: 'user', source: { kind: 'retry', rpcId: 'request-2' } }), false)
   assert.equal(isRealUserMessage({ role: 'user', source: { kind: 'agent-feedback-kit' } }), false)
   assert.equal(isRealUserMessage({ role: 'user', source: { kind: 'runtime-context' } }), false)
-  assert.equal(isRealUserMessage({ role: 'assistant', source: { kind: 'user' } }), false)
+  assert.equal(isRealUserMessage({ role: 'assistant', source: { kind: 'user', rpcId: 'request-3' } }), false)
 })
 
 test('createHookMessage labels normal, compaction restore, and periodic injections', () => {
