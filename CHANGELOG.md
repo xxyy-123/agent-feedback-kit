@@ -7,6 +7,12 @@
 
 ## DeepSeek Harness
 
+- 适配器 0.4.0 默认让长任务自动启动 Context Guard（`autoStart: true`）：根会话尚无记录时，
+  首个真实用户提示若在同一轮继续进入工具调用后的模型步骤，适配器用**原始完整提示**创建标准
+  会话记录并调用一次真实 `UserPromptSubmit` 做初次核对；纯一问一答不建档，后续 turn/后台
+  步骤不能消费旧候选。设置 `"autoStart": false` 可恢复 0.3.x 的严格“已有记录才运行”模式。
+  自动启动只影响 DSH 适配器，不改变共享 Skill 或 Codex/Antigravity 适配器；原始首条提示会落入
+  当前项目的本地记录，迁移或分享项目前请检查或忽略 `work/tasks/`。
 - 适配器 0.3.0 默认按需启用（`requireGuardState: true`）：只有当前会话已有 Context Guard 记录时
   才运行 Hook，无记录时不再启动子进程或注入通用提醒；保留建档后的每轮核对、15 步兜底、原生压缩
   恢复与 Stop 防循环。子会话不会借用父会话记录。该开关只在 DSH 适配器中生效，不改变共享 Skill

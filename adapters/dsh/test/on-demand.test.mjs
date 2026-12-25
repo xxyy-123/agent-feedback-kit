@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
@@ -44,7 +44,7 @@ async function preStep(handler, agent, messages, step, turn = 1) {
   )
 }
 
-test('default on-demand activation is silent without a guard record and stops when it is removed', async () => {
+test('autoStart:false preserves manual opt-in, silence without a record, and immediate stop on removal', async () => {
   const { root, dshHome, project, hooks } = setupProject()
   try {
     const hook = makeHook(hooks, 'lifecycle', 'lifecycle')
@@ -52,6 +52,7 @@ test('default on-demand activation is silent without a guard record and stops wh
       authorizedScripts: [hook],
       periodicCheckSteps: 3,
       defaultTimeoutSec: 5,
+      autoStart: false,
     }), 'utf8')
 
     await withDshHome(dshHome, async () => {
@@ -102,6 +103,185 @@ test('default on-demand activation is silent without a guard record and stops wh
       await stopping({ agent, turn: 3, signal: new AbortController().signal })
       assert.equal(agent.steered.length, 1)
       assert.equal(diagnosticLines(dshHome).filter((line) => line.event === 'hook').length, hookRuns)
+      harness.handlers.get('dispose')[0]()
+    })
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('default auto-start creates a normal record after one tool continuation and checks the first prompt once', async () => {
+  const { root, dshHome, project, hooks } = setupProject()
+  try {
+    const hook = makeHook(hooks, 'lifecycle', 'lifecycle')
+    writeFileSync(join(dshHome, 'agent-feedback-kit.json'), JSON.stringify({
+      authorizedScripts: [hook],
+      periodicCheckSteps: 15,
+      defaultTimeoutSec: 5,
+    }), 'utf8')
+
+    await withDshHome(dshHome, async () => {
+      const harness = makeContext()
+      apply(harness.ctx)
+      const step = harness.handlers.get('agent/pre-step')[0]
+      const agent = fakeAgent('auto-start-session', project)
+      const original = '任务：修复导出\\n限制：\\n1. 禁止写生产数据；\\n2. 保留原始审计日志。'
+
+      // The first answer is a plain model call. Do not take on a record for
+      // a prompt that may be a one-message question.
+      const first = userMessage('u-1', original)
+      const firstDecision = await preStep(step, agent, [first], 1)
+      assert.equal(firstDecision.messages.length, 1)
+      assert.equal(existsSync(recordFile(project, 'auto-start-session')), false)
+      assert.equal(
+        diagnosticLines(dshHome).filter((line) => line.event === 'hook' || line.event === 'guard/auto-start').length,
+        0,
+      )
+
+      // A tool result is runtime context, not a new user requirement. After
+      // it, the task is under way: a normal Context Guard record starts from
+      // the untouched first prompt, and the real hook reviews that prompt.
+      const continuation = runtimeMessage('runtime-1', 'tool output')
+      const secondDecision = await preStep(step, agent, [continuation], 2)
+      assert.equal(secondDecision.messages.length, 2)
+      const activation = secondDecision.messages[1]
+      assert.equal(activation.source.kind, 'agent-feedback-kit')
+      assert.equal(activation.source.event, 'UserPromptSubmit')
+      assert.equal(activation.source.phase, 'auto-start')
+      assert.ok(activation.content[0].text.includes(`GUARD_USER:${original}`))
+
+      const file = recordFile(project, 'auto-start-session')
+      const record = JSON.parse(readFileSync(file, 'utf8'))
+      assert.equal(record.version, 1)
+      assert.deepEqual(record.requirements, [{
+        id: 'initial-request',
+        text: original,
+        source: 'user prompt (auto-start)',
+        status: 'active',
+        evidence: '',
+      }])
+      assert.equal(record.history.length, 2)
+      assert.deepEqual(record.history.map((entry) => entry.op), ['init', 'add'])
+      assert.equal(record.history[1].args[1], original)
+      assert.match(record.history[0].at, /^\d{4}-\d\d-\d\dT/)
+      assert.match(record.history[1].at, /^\d{4}-\d\d-\d\dT/)
+
+      // No periodic check is due yet and the first prompt is not fed back a
+      // second time as if it were a new user message.
+      const thirdDecision = await preStep(step, agent, [runtimeMessage('runtime-2', 'more work')], 3)
+      assert.equal(thirdDecision.messages.length, 1)
+      assert.equal(agent.injected.length, 0)
+
+      const diagnostics = diagnosticLines(dshHome)
+      assert.equal(diagnostics.filter((line) => line.event === 'guard/auto-start').length, 1)
+      assert.equal(diagnostics.filter((line) => line.event === 'guard/auto-start' && line.status === 'created').length, 1)
+      const autoHooks = diagnostics.filter((line) => line.event === 'hook' && line.phase === 'auto-start')
+      assert.equal(autoHooks.length, 1)
+      assert.equal(autoHooks[0].status, 'ok')
+      assert.equal(autoHooks[0].hookEvent, 'UserPromptSubmit')
+      assert.equal(autoHooks[0].ran, 1)
+      assert.equal(diagnostics.filter((line) => line.phase === 'periodic').length, 0)
+      const rawDiagnostics = readFileSync(join(dshHome, 'agent-feedback-kit', 'diagnostics.jsonl'), 'utf8')
+      assert.ok(!rawDiagnostics.includes(original), 'diagnostics must not contain the requirement text')
+      harness.handlers.get('dispose')[0]()
+    })
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('auto-start is per root session, never resurrects a removed record without a new prompt, and a new prompt can re-arm it', async () => {
+  const { root, dshHome, project, hooks } = setupProject()
+  try {
+    const hook = makeHook(hooks, 'lifecycle', 'lifecycle')
+    writeFileSync(join(dshHome, 'agent-feedback-kit.json'), JSON.stringify({
+      authorizedScripts: [hook],
+      periodicCheckSteps: 15,
+      defaultTimeoutSec: 5,
+    }), 'utf8')
+
+    await withDshHome(dshHome, async () => {
+      const harness = makeContext()
+      apply(harness.ctx)
+      const step = harness.handlers.get('agent/pre-step')[0]
+      const firstAgent = fakeAgent('first-auto-session', project)
+      const firstPrompt = userMessage('u-first', '第一条会话的原始任务：只允许读取')
+      await preStep(step, firstAgent, [firstPrompt], 1)
+      const started = await preStep(step, firstAgent, [runtimeMessage('r-1', 'tool output')], 2)
+      assert.equal(started.messages.length, 2)
+      const firstFile = recordFile(project, 'first-auto-session')
+      assert.equal(existsSync(firstFile), true)
+
+      // An unrelated root session has no prompt candidate yet, so runtime
+      // activity cannot pull the first session's record into it.
+      const other = fakeAgent('other-auto-session', project)
+      const otherDecision = await preStep(step, other, [runtimeMessage('r-other', 'work')], 1)
+      assert.equal(otherDecision.messages.length, 1)
+      assert.equal(existsSync(recordFile(project, 'other-auto-session')), false)
+
+      // Removing the record is the explicit owner's off switch. Merely doing
+      // more work in the same task must not silently create it again.
+      rmSync(dirname(recordFile(project, 'first-auto-session')), { recursive: true, force: true })
+      const afterRemoval = await preStep(step, firstAgent, [runtimeMessage('r-2', 'more work')], 3)
+      assert.equal(afterRemoval.messages.length, 1)
+      assert.equal(existsSync(firstFile), false)
+      assert.equal(
+        diagnosticLines(dshHome).filter((line) => line.event === 'guard/auto-start').length,
+        1,
+        'removal without a new prompt must not create another record or hook run',
+      )
+
+      // A genuinely new user prompt is a new candidate and may start a new
+      // normal record on its first tool continuation.
+      const nextPrompt = userMessage('u-next', '新任务：生成只读报告')
+      const newPromptDecision = await preStep(step, firstAgent, [nextPrompt], 4)
+      assert.equal(newPromptDecision.messages.length, 1)
+      assert.equal(existsSync(firstFile), false)
+      const restarted = await preStep(step, firstAgent, [runtimeMessage('r-3', 'new tool output')], 5)
+      assert.equal(restarted.messages.length, 2)
+      assert.equal(restarted.messages[1].source.phase, 'auto-start')
+      assert.ok(restarted.messages[1].content[0].text.includes('新任务：生成只读报告'))
+      assert.equal(JSON.parse(readFileSync(firstFile, 'utf8')).requirements[0].text, '新任务：生成只读报告')
+      assert.equal(diagnosticLines(dshHome).filter((line) => line.event === 'guard/auto-start').length, 2)
+      harness.handlers.get('dispose')[0]()
+    })
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a one-call prompt candidate cannot leak into a later turn, including a plugin-driven step', async () => {
+  const { root, dshHome, project, hooks } = setupProject()
+  try {
+    const hook = makeHook(hooks, 'lifecycle', 'lifecycle')
+    writeFileSync(join(dshHome, 'agent-feedback-kit.json'), JSON.stringify({
+      authorizedScripts: [hook],
+      periodicCheckSteps: 15,
+      defaultTimeoutSec: 5,
+    }), 'utf8')
+
+    await withDshHome(dshHome, async () => {
+      const harness = makeContext()
+      apply(harness.ctx)
+      const step = harness.handlers.get('agent/pre-step')[0]
+      const stopping = harness.handlers.get('agent/turn-stopping')[0]
+      const agent = fakeAgent('one-call-session', project)
+      const question = userMessage('u-one', '只回答一个问题：这个函数返回什么？')
+      await preStep(step, agent, [question], 1, 1)
+      assert.equal(existsSync(recordFile(project, 'one-call-session')), false)
+
+      // Even if some unrelated plugin or background wake creates another
+      // model step without a real user message, it is a new turn and must not
+      // manufacture a task record out of the old one-call question.
+      const unrelated = await preStep(step, agent, [runtimeMessage('r-bg', 'other plugin context')], 2, 2)
+      assert.equal(unrelated.messages.length, 1)
+      assert.equal(existsSync(recordFile(project, 'one-call-session')), false)
+      assert.equal(diagnosticLines(dshHome).filter((line) => line.event === 'guard/auto-start').length, 0)
+
+      // The normal Stop path also discards any unstarted candidate.
+      await stopping({ agent, turn: 2, signal: new AbortController().signal })
+      assert.equal(existsSync(recordFile(project, 'one-call-session')), false)
+      assert.equal(agent.steered.length, 0)
       harness.handlers.get('dispose')[0]()
     })
   } finally {

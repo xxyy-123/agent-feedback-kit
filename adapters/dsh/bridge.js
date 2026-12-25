@@ -111,6 +111,18 @@ export function resolveSettings({ env = process.env, home = homedir() } = {}) {
     }
   }
 
+  // A root task that needs a second model step (normally because it used a
+  // tool) gets a normal Context Guard record for its initial prompt. A plain
+  // one-call answer never reaches this path. Set false for strict manual opt-in.
+  let autoStart = true
+  if (raw.autoStart !== undefined) {
+    if (typeof raw.autoStart === 'boolean') {
+      autoStart = raw.autoStart
+    } else {
+      configProblems.push(`${configFile}: autoStart must be a boolean`)
+    }
+  }
+
   const defaultTimeoutSec = Number.isFinite(raw.defaultTimeoutSec) && raw.defaultTimeoutSec > 0
     ? raw.defaultTimeoutSec
     : DEFAULT_TIMEOUT_SEC
@@ -125,6 +137,7 @@ export function resolveSettings({ env = process.env, home = homedir() } = {}) {
     enabled: typeof raw.enabled === 'boolean' ? raw.enabled : true,
     periodicCheckSteps,
     requireGuardState,
+    autoStart,
     defaultTimeoutSec,
     maxOutputBytes,
     diagnostics: typeof raw.diagnostics === 'boolean' ? raw.diagnostics : true,
