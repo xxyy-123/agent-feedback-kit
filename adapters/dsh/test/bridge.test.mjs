@@ -150,12 +150,17 @@ test('hook output parser and text extraction helpers', () => {
   assert.deepEqual(hookOutputTexts('Stop', { decision: 'block' }), ['Stop hook requested another step.'])
 
   assert.deepEqual(dedupeTexts(['a', '', 'a', 'b', '  ']), ['a', 'b'])
-  assert.equal(extractPromptText({ content: [{ type: 'text', text: 'a' }, { type: 'image' }, { type: 'text', text: 'b' }] }), 'a\nb')
+  assert.equal(extractPromptText({ content: [{ type: 'text', text: 'a' }, { type: 'image' }, { type: 'text', text: 'b' }] }), 'a\n[attachment: image]\nb')
   assert.equal(extractPromptText({ content: 'plain' }), 'plain')
-  assert.equal(isRealUserMessage({ role: 'user', source: { kind: 'user' } }), true)
+  assert.equal(isRealUserMessage({ role: 'user', source: { kind: 'user', rpcId: 'request-1' } }), true)
+  assert.equal(isRealUserMessage({ role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '读这个文件' }] }), true)
+  assert.equal(isRealUserMessage({ role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Continue task tree "Demo" (tree-1) from its saved progress.' }] }), false)
+  assert.equal(isRealUserMessage({ role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'User removed task tree "Demo" (tree-1) from this session.' }] }), false)
+  assert.equal(isRealUserMessage({ role: 'user', source: { kind: 'user', rpcId: '' } }), false)
+  assert.equal(isRealUserMessage({ role: 'user', source: { kind: 'retry', rpcId: 'request-2' } }), false)
   assert.equal(isRealUserMessage({ role: 'user', source: { kind: 'agent-feedback-kit' } }), false)
   assert.equal(isRealUserMessage({ role: 'user', source: { kind: 'runtime-context' } }), false)
-  assert.equal(isRealUserMessage({ role: 'assistant', source: { kind: 'user' } }), false)
+  assert.equal(isRealUserMessage({ role: 'assistant', source: { kind: 'user', rpcId: 'request-3' } }), false)
 })
 
 test('createHookMessage labels normal, compaction restore, and periodic injections', () => {

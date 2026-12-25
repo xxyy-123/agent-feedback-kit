@@ -1,5 +1,14 @@
 import { createHash } from 'node:crypto'
-import { appendFileSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  lstatSync,
+  mkdirSync,
+  renameSync,
+  rmSync,
+  rmdirSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 import {
   PLUGIN_NAME,
@@ -15,7 +24,7 @@ export const name = PLUGIN_NAME
 export const VERSION = '0.4.0'
 
 const COMPACTION_FLUSH_DELAY_MS = 30
-const AUTO_START_AFTER_STEPS = 1
+const AUTO_START_AFTER_STEPS = 2
 const AUTO_START_REQUIREMENT_ID = 'initial-request'
 const AUTO_START_SOURCE = 'user prompt (auto-start)'
 
@@ -154,11 +163,22 @@ export function apply(ctx) {
     }
   }
 
-  // The first user message is the only text the adapter starts from. It does
-  // not extract, rewrite, or summarize requirements: the complete prompt is
-  // stored as one initial requirement, and the real Context Guard hook is
-  // asked to review it on the next model step. The record is a normal
-  // Context Guard record that guard.cjs can restore, edit, verify, and audit.
+  function hasAuthorizedScript(settings) {
+    return settings.authorizedScripts.some((script) => {
+      try { return statSync(script).isFile() } catch { return false }
+    })
+  }
+
+  // The user messages received before activation are the only input the
+  // adapter starts from. It does not extract, rewrite, or summarize actual
+  // requirement text: the prompt is stored as one initial requirement, and
+  // the real Context Guard hook is asked to review it once the task has used
+  // at least two tool continuations. The record is a normal Context Guard
+  // record that guard.cjs can restore, edit, verify, and audit.
+  //
+  // Use the same per-record lock as guard.cjs. Otherwise a concurrent
+  // guard.cjs init could observe no file while this adapter writes directly,
+  // then rename its own result over the newly created record.
   function createAutoStartRecord(agent, prompt) {
     const path = guardRecordPath(agent)
     if (!path) throw new Error('root session without a valid record path')
@@ -180,18 +200,22 @@ export function apply(ctx) {
       ],
     }
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+    const lock = `${path}.lock`
+    const temp = join(lock, 'pending')
     try {
-      writeFileSync(path, `${JSON.stringify(record, null, 2)}\n`, {
-        encoding: 'utf8',
-        flag: 'wx',
-        mode: 0o600,
-      })
-      return 'created'
+      mkdirSync(lock, { mode: 0o700 })
     } catch (error) {
-      // A record created concurrently (for example by the model or another
-      // process) wins. Never overwrite requirement state owned by guard.cjs.
-      if (error?.code === 'EEXIST') return 'existing'
+      if (error?.code === 'EEXIST') return 'busy'
       throw error
+    }
+    try {
+      if (lstatSync(path, { throwIfNoEntry: false })) return 'existing'
+      writeFileSync(temp, `${JSON.stringify(record, null, 2)}\n`, { encoding: 'utf8', flag: 'wx', mode: 0o600 })
+      renameSync(temp, path)
+      return 'created'
+    } finally {
+      rmSync(temp, { force: true })
+      rmdirSync(lock)
     }
   }
 
@@ -418,10 +442,14 @@ export function apply(ctx) {
         state.modelSteps = 0
         state.stopTurn = null
         discardCompactionState(state)
-        if (settings.enabled && settings.autoStart && guardRecordPath(agent) !== null) {
+        if (settings.enabled && settings.autoStart && hasAuthorizedScript(settings) && guardRecordPath(agent) !== null) {
           if (userMessages.length) {
-            const prompt = extractPromptText(userMessages[userMessages.length - 1])
+            const prompts = userMessages.map((message) => extractPromptText(message)).filter((text) => text.trim())
+            const prompt = prompts.length === 1 ? prompts[0] : prompts.map((text, index) => `User message ${index + 1}:\n${text}`).join('\n\n')
             if (typeof prompt === 'string' && prompt.trim()) {
+              // Keep every admitted prompt in a multi-message batch. A steer
+              // arriving in the same claim as the initial prompt must not
+              // overwrite it.
               state.autoStartPrompt = prompt
               state.autoStartSteps = 0
               state.autoStartTurn = payload.turn
@@ -444,7 +472,7 @@ export function apply(ctx) {
                 try {
                   const status = createAutoStartRecord(agent, candidate)
                   record({ event: 'guard/auto-start', status })
-                  activationPrompt = candidate
+                  if (status !== 'busy') activationPrompt = candidate
                 } catch (error) {
                   record({
                     event: 'guard/auto-start',
@@ -508,8 +536,9 @@ export function apply(ctx) {
         state.modelSteps = 0
       }
 
-      // Only real user messages reach this array, and the inbox claims each
-      // one once. Injected hook/runtime messages are deliberately ignored.
+      // Only admitted client prompts reach this array, and the inbox claims
+      // each one once. Injected hook/runtime and synthetic user-role messages
+      // are deliberately ignored.
       for (const message of userMessages) {
         const input = {
           ...baseInput(agent, 'UserPromptSubmit'),

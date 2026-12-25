@@ -252,7 +252,7 @@ test('real Context Guard: default auto-start writes a replayable record, injects
       const first = {
         id: 'first-user',
         role: 'user',
-        source: { kind: 'user' },
+        source: { kind: 'user', rpcId: 'first-user-request' },
         content: [{ type: 'text', text: original }],
       }
       const initialDecision = await preStep(
@@ -262,7 +262,10 @@ test('real Context Guard: default auto-start writes a replayable record, injects
       assert.equal(initialDecision.messages.length, 1)
       assert.equal(existsSync(file), false, 'a one-call prompt is not turned into a record in advance')
 
-      const continuation = await enter(preStep, agent, 2)
+      const firstContinuation = await enter(preStep, agent, 2)
+      assert.equal(firstContinuation.messages.length, 1)
+      assert.equal(existsSync(file), false)
+      const continuation = await enter(preStep, agent, 3)
       assert.equal(continuation.messages.length, 2)
       const review = continuation.messages[1]
       assert.equal(review.source.kind, 'agent-feedback-kit')
@@ -281,8 +284,8 @@ test('real Context Guard: default auto-start writes a replayable record, injects
       assert.equal(restored.requirements[0].status, 'active')
       assert.equal(restored.requirements[0].text, original)
 
-      // A pending requirement now activates the real Stop check. The
-      // adapter's one-continuation bound is unchanged by auto-start.
+      // A pending requirement now activates the real Stop check. Auto-start
+      // leaves the one-continuation Stop latch unchanged.
       await stopping({ agent, turn: 1, signal })
       assert.equal(agent.steered.length, 1)
       assert.match(agent.steered[0].content[0].text, /当前会话仍有 1 条要求未核验/)
