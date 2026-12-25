@@ -1,112 +1,291 @@
+<div align="center">
+
 # Agent Feedback Kit
 
-**第一轮说的“不要改数据库”，上下文压缩后，Codex 还记得吗？**
+**第一轮说好的“不要改数据库”，上下文一压缩，AI 还记得吗？**
 
-[![CI](https://github.com/xxyy-123/agent-feedback-kit/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/xxyy-123/agent-feedback-kit/actions/workflows/ci.yml) · Node.js 20+ · [MIT](LICENSE) · [使用手册](CONTEXT-GUARD.md)
+*Portable agent skills for requirement tracking, verifiable task handoffs, and regression prevention.*
 
-**Context Guard** 为同一个长任务维护一份可核对的要求清单。它让后续纠正有迹可查，压缩后能读回仍有效的限制，交付前能看到哪些要求还没有验证。
+[![CI](https://github.com/xxyy-123/agent-feedback-kit/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/xxyy-123/agent-feedback-kit/actions/workflows/ci.yml)
+![Node.js](https://img.shields.io/badge/Node.js-20%2B-339933?logo=node.js&logoColor=white)
+![Zero Dependencies](https://img.shields.io/badge/Dependencies-0%20runtime-1f6feb)
+[![License](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
+
+[为什么需要它](#为什么需要它) · [三个 Skill 分工](#三个-skill-分工) · [30 秒离线体验](#30-秒离线体验) · [安装与宿主接入](#安装与宿主接入) · [工程设计](#工程设计) · [验证与边界](#验证与边界)
+
+<br />
 
 ![订单后台示例：修改组件限制，恢复后发现数据库约束仍待核验](assets/context-guard.gif)
 
-*36 秒无声流程示意，使用虚构任务。画面没有录制真实的模型会话。*
+<sub>36 秒无声流程示意，使用虚构订单任务，未录制真实模型会话。</sub>
 
-## 只改你明确改过的那一条
+</div>
 
-你正在做一个订单后台。对话前后出现三句话。
+<details>
+<summary><strong>English Summary</strong> (click to expand)</summary>
 
-| 你说的话 | 应该怎样处理 |
-| --- | --- |
-| “不要改数据库，也不要用组件库。” | 分开记录两条限制。 |
-| “为什么不用现成的表格组件？” | 回答这个问题。两条限制都保留。 |
-| “现在可以用表格组件，其他组件还是自己写。” | 只更新组件限制。“不要改数据库”仍然有效。 |
+**Agent Feedback Kit** is a zero-runtime-dependency (Node.js 20+) toolkit of three portable agent skills plus deterministic local verification scripts:
 
-经历几轮调试和一次上下文压缩后，界面跑通了。但如果还没核对数据库变更，**“不要改数据库”仍是待验收项**。Codex 可以据此继续检查，而你不用重讲整段对话。
+- **`context-guard`** (`guard.cjs` + `hook.cjs`): tracks explicit requirements across long or compacted sessions in an append-only event-sourced `intent.json` ledger, distinguishes follow-up questions from explicit rule changes, and audits missing verification evidence before handoff.
+- **`context-checkpoint`** (`state.cjs`): saves structured cross-session snapshots (`STATE.json`) including goals, constraints, decisions, rejected approaches, risks, next steps, and evidence-gated completion checks (`init` / `check` / `finish`).
+- **`failure-review`**: guides root-cause regression debugging by reproducing with a minimal failing case first, applying a minimal fix, and shifting prevention left into types, lint, tests, or existing hooks/CI.
 
-## 先跑一次离线演示
+Try it offline with no API key or `npm install`: run `node demo-guard.cjs` or `node demo.cjs`. Supports **Codex** (skills + 4 lifecycle hooks), **DeepSeek Harness / DSH** (skills + optional Cordis adapter), and **Claude Code** (`failure-review` & `context-checkpoint`).
+
+</details>
+
+---
+
+## 为什么需要它
+
+长任务里真正拖后腿的往往出现在后面几轮：上下文一压缩，AI 开始忘红线、把追问当改口，修过的错下次接着犯：
+
+- **把随口追问当成改口授权**：第 1 轮刚定好“不要改数据库、不要用组件库”，聊到后面你顺口问一句“为什么不用现成的表格组件？”，模型就以为你同意装依赖，顺手把早先的红线也抛在脑后。
+- **跨会话交接全靠口头复述**：换新会话或压缩上下文后，已经踩坑否决过的方案被 AI 又试一遍，漏掉的验收项交付时没人拦。
+- **修完 Bug 下次照样回归**：用户打回一次，AI 临时改完代码完事，没有把防复发检查前移到类型、测试或现有 Hook，过两天同类问题再次出现。
+
+**Agent Feedback Kit** 是一套**零外部运行时依赖**的便携式 Agent Skill 与本地确定性脚本工具包（Node.js 20+）。它不靠加长提示词赌模型记住，而是把**需求账本、阶段检查点和交付核验**落成本地 JSON 与确定性脚本。
+
+以一个订单后台任务为例，对话前后出现三句话时，工具包会引导模型这样处理：
+
+| 你说的话 | 发生了什么 | `intent.json` 怎么处理 |
+| --- | --- | --- |
+| “不要改数据库，也不要用组件库。” | 提出两条独立红线 | 拆成 `R1`、`R2` 两条 `active` 规则写入账本。 |
+| “为什么不用现成的表格组件？” | 只是追问原因，**不是授权** | 只回答疑问，**不改账本**，`R1`、`R2` 全部原样保留。 |
+| “现在可以用表格组件，其他组件还是自己写。” | 明确只改其中一条 | 将 `R2` 标记为 `superseded` 留档并新增 `R3`；**`R1`（不要改数据库）仍为待验收项**。 |
+
+即使中间经历了多轮调试和上下文压缩，只要 `R1` 还没填写可复核的验收证据，交付前 `audit` 就会把它明确标出来，你不用把整段聊天记录重新讲一遍。
+
+---
+
+## 三个 Skill 分工
+
+三个 Skill 各自独立，也可以按任务阶段组合使用：
+
+| Skill | 什么时候用 | 解决什么问题 | 底层脚本与产物 |
+| --- | --- | --- | --- |
+| **[`context-guard`](skills/context-guard/SKILL.md)**<br /><sub>长任务需求保护</sub> | 跨多轮、易发生需求纠正或上下文压缩的复杂任务 | 把用户明确的目标、限制与后续修改拆条留档；区分追问与改口；压缩恢复时读回有效红线，交付前逐条核验。 | `guard.cjs` + `hook.cjs`<br />→ `work/tasks/guard-<会话>/intent.json` |
+| **[`context-checkpoint`](skills/context-checkpoint/SKILL.md)**<br /><sub>跨阶段检查点与交接</sub> | 跨会话交接、阶段性存档、需要结构化沉淀决策的长任务 | 把目标、约束、关键决策、**已否决方案及理由**、风险、下一步与验收清单落盘，避免新会话重踩旧坑。 | `state.cjs`<br />→ `work/tasks/<任务>/STATE.json` |
+| **[`failure-review`](skills/failure-review/SKILL.md)**<br /><sub>错误复盘与检查左移</sub> | 用户打回实现、发现已交付功能回归或要防止同类缺陷复发 | 先定位最小反例与遗漏层，做最小根因修复，再按最低维护成本把回归检查前移到类型、Lint、单测、集成测试或现有 Hook/CI。 | 纯流程规范 Skill（零额外依赖） |
+
+```mermaid
+flowchart LR
+  U["收到复杂任务 /<br/>追问 / 改口"] --> CG["context-guard<br/>事件账本 intent.json"]
+  CG -->|"跨会话交接"| CC["context-checkpoint<br/>结构化快照 STATE.json"]
+  CG -->|"交付前核验"| AUD["guard.cjs audit /<br/>state.cjs finish<br/>有漏项返回退出码 1"]
+  CC --> AUD
+  AUD -->|"打回 / 发现回归"| FR["failure-review<br/>最小反例 + 检查左移"]
+  FR -.->|"补测试 / Hook 并更新证据"| AUD
+```
+
+> **`failure-review` 实际怎么工作？**
+> 例如翻页到第 2 页丢失了付款筛选条件被你打回：① 先在原实现上补一条会失败的最小回归用例，确认不是环境误报；② 做最小根因修复，不靠削弱断言或跳过检查蒙混通过；③ 按最低维护成本把防线左移（优先类型/静态检查 → 单测/集成测试 → 现有 Hook/CI，而不是随手往 `AGENTS.md` 堆文字规矩）。
+
+> **怎么选 `context-guard` 和 `context-checkpoint`？**
+> - **同一条长对话里需求反复微调、怕压缩后忘红线**：优先用 **`context-guard`**（支持 Codex 与 DSH 自动提醒 Hook）。
+> - **需要跨会话交接、把“已否决方案 / 决策理由 / 风险清单”完整交给下一个人或下一次会话**：用 **`context-checkpoint`**。
+> - **两者可配合 `failure-review`**：一旦交付被打回，复盘修完后顺手更新当前任务的验收证据。
+
+---
+
+## 30 秒离线体验
+
+只需 Git 与 Node.js 20+，**无需模型账号、无需 API Key、无需 `npm install`**，在本地就能跑完核心流程：
 
 ```sh
 git clone https://github.com/xxyy-123/agent-feedback-kit.git
 cd agent-feedback-kit
+
+# 1. 体验 Context Guard：追问不改规则 → 明确替换 R2→R3 → audit 抓出未验收 R1
 node demo-guard.cjs
+
+# 2. 体验 Context Checkpoint + 首次验收率统计：拦截漏项 → 压缩恢复 → 补证通过
+node demo.cjs
 ```
 
-无需模型账号或 API Key。脚本预设了两次操作。追问时只读清单，明确纠正后才替换组件限制。最后，`audit` 会列出仍缺证据的 R1（不要改数据库）。脚本没有调用模型、压缩对话或检查真实数据库。
+运行 `node demo-guard.cjs` 会直接看到离线状态流转（脚本预设操作，未调用模型或真实数据库）：
 
-## 在 Codex 中使用
+```text
+离线示例 · 操作已预设，未调用模型，未压缩真实会话。
+追问示例「为什么不用现成的表格组件？」仅执行 restore，读取当前清单。
+[ '不要改数据库', '不要用组件库' ]
+明确纠正后，脚本执行 replace，将 R2 替换为 R3。
+...
+还需要验收 [ 'R1' ] 不要改数据库
+```
 
-以下两种方式按需选择，命令都在工具包根目录执行。
+---
 
-### 个人安装，启用恢复提醒
+## 安装与宿主接入
+
+| 宿主工具 | 可安装的 Skills | 自动生命周期 Hook | 安装方式 |
+| --- | --- | --- | --- |
+| **[Codex](https://developers.openai.com/codex/skills/)** | 全部 3 个（项目安装）/ 仅 `context-guard`（个人 Hook 安装） | 原生支持（`UserPromptSubmit` / `PreCompact` / `SessionStart` / `Stop`） | `node guard-setup.cjs`（个人）或 `node install.cjs codex <项目>` |
+| **DeepSeek Harness (DSH)** | 全部 3 个 | 可选独立 Cordis 适配器（支持原生压缩恢复 + 每 15 步周期兜底） | `node install.cjs dsh <项目>` + [DSH 适配器指南](adapters/dsh/README.md) |
+| **[Claude Code](https://code.claude.com/docs/en/skills)** | 2 个（`failure-review` / `context-checkpoint`） | —（按需手动调用 Skill） | `node install.cjs claude <项目>` |
+| **通用聊天客户端** | 手动粘贴 `SKILL.md` 正文与脱敏任务摘要 | — | 无需安装脚本 |
+
+> 所有安装命令均在 `agent-feedback-kit` 仓库根目录执行：`install.cjs` 遇到内容不同的同名技能会拒绝覆盖（相同文件可重复运行），`guard-setup.cjs` 检测到已有个人 `hooks.json` 或同名技能就会停止退出，不会静默改动原有配置。
+
+### 1. Codex 个人安装（带 4 项生命周期提醒）
 
 ```sh
 node guard-setup.cjs
 ```
 
-**安装后还要审核 Hook。** 已安装可直接审核。已有个人 `hooks.json` 或同名技能时，安装器会停止以保护原有配置。
+该命令只安装 `context-guard` 与 4 项个人 Hook 到 `~/.codex/`（如希望在项目中同时使用 `context-checkpoint` 和 `failure-review`，可再执行下方项目级安装）。
 
-1. **桌面版**打开「设置 → Hooks」。**CLI** 在 Codex 交互终端输入 `/hooks`。如果命令变成了聊天消息，请改用桌面版设置。
-2. 核对下表四个事件的命令均指向个人技能目录里的 `context-guard/scripts/hook.cjs`，再选择 Trust（信任）。确认需要的项均已启用且受信任。未信任的 Hook 会被跳过。
+**安装完成后需手动审核并信任 Hook**（未信任的 Hook 会被 Codex 跳过）：
 
-| 时机 | Hook 做什么 |
+1. **桌面版**：打开「设置 → Hooks」；**CLI**：在 Codex 交互终端输入 `/hooks`（若被当成普通消息发出，请改用桌面版设置）。
+2. 确认下表四项命令均指向个人技能目录中的 `context-guard/scripts/hook.cjs`，逐项点击 **Trust（信任）** 并启用。
+
+| 触发时机 | Hook 行为 |
 | --- | --- |
-| 提交新消息 · `UserPromptSubmit` | 提醒核对新增、替换和取消的要求。 |
-| 压缩前 · `PreCompact` | 有未核验项时提示。 |
-| 恢复或压缩后 · `SessionStart` | 读回有效要求和下一步。 |
-| 准备结束 · `Stop` | 提醒仍缺证据的条目，不强制继续。 |
+| `UserPromptSubmit` · 提交新消息 | 提醒按最新消息核对新增、替换与撤销，追问不视为更改。 |
+| `PreCompact` · 上下文压缩前 | 存在未核验项时提醒，提示压缩后将恢复有效要求。 |
+| `SessionStart` · 恢复或压缩后 | 读回当前有效要求清单与下一步，引导先 `restore` 再继续。 |
+| `Stop` · 准备结束本轮回复 | 仍有未核验项时发出提醒，单次提醒不强制死循环续跑。 |
 
-### 仅安装到一个项目
+### 2. 项目级安装（Codex / DSH / Claude Code）
+
+将 `../my-project` 替换为已存在的业务项目根目录，可先追加 `--dry-run` 预览写入文件清单：
 
 ```sh
+# Codex（安装全部 3 个 Skill 到 .agents/skills/，不写入 Hook）
+node install.cjs codex ../my-project --dry-run
 node install.cjs codex ../my-project
-```
 
-把路径换成已有项目。安装器会将包含 Context Guard 的技能复制到项目的 `.agents/skills/`，不会配置 Hook。打开该项目后可直接说：
-
-> $context-guard 请保存这个任务的原始目标和限制。每次我明确修改要求时，只替换对应条目。完成前按仍有效的要求逐条验证，指出证据和漏项。
-
-## 在 DeepSeek Harness 中使用
-
-在工具包根目录执行以下命令，把路径换成 DSH 实际打开的项目根目录。已有全局技能时可以跳过。
-
-```sh
+# DeepSeek Harness（安装全部 3 个 Skill 到 .agents/skills/）
 node install.cjs dsh ../my-project
+
+# Claude Code（安装 failure-review 与 context-checkpoint 到 .claude/skills/）
+node install.cjs claude ../my-project
 ```
 
-新开会话后试试 `/context-guard 请记住，禁止修改数据库结构，交付时给出验证依据。` 安装器只复制三个技能。
+安装完成后在目标项目**新开会话**即可直接调用：
 
-**需要自动提醒时**，按 [DSH 安装指南](adapters/dsh/README.md) 加载本地插件并授权可信脚本。适配器 0.4.1 默认自动启动 Context Guard：尚无记录时会在内存中累计该根会话此前已准入的真实用户提示；之后任一真实用户轮次若在同一轮中又连续进入两次没有新用户输入的模型步骤（通常是两次工具调用后），插件会按轮次保留的原始文本创建初始需求并做一次首次核对。每轮只调用一次工具的逐步澄清也可能在后续轮次达标，纯一问一答本身不建档。已有记录后，每个新用户消息核对一次，默认每 15 个模型步骤兜底一次；需要完全手动建档可设 `"autoStart": false`。DSH 原生压缩成功后，插件会请求恢复摘要。若 `billion-context` 接管压缩且没有发出原生事件，插件会在新消息到来时核对，并默认每 15 个连续模型步骤补查一次。压缩当下可能没有提醒。
+- **Codex**：`$context-guard 请保存本任务的原始目标和限制，后续只替换明确修改的条目，交付前逐条核验。`
+- **DSH**：`/context-guard 请记住，禁止修改数据库结构，交付时给出验证依据。`
+- **Claude Code**：`/failure-review` 或 `/context-checkpoint`
 
-自动启动要求 `requireGuardState` 为 `true`（新配置的默认值）。旧版安装若保留了 `"requireGuardState": false`，即使加载 0.4.1 也不会自动建档；重跑安装器会保留这个已有值，请先显式改为 `true`，再新开会话验证。
+### 3. DeepSeek Harness 自动提醒插件（可选）
 
-## 在 Antigravity 中使用
+如果希望在 DSH 中获得自动提醒与压缩恢复，可按 [DSH 宿主适配器指南](adapters/dsh/README.md) 加载本地插件并授权 `hook.cjs`：
 
-在仓库根目录预览安装。确认后去掉 `--dry-run` 即可安装全局插件，包含三个技能和自动提醒。
+- DSH 原生压缩成功时自动请求恢复摘要；
+- 当 `billion-context` 等引擎接管压缩而未发出原生压缩事件时，插件会在新用户消息到来时核对，并默认每 **15 个连续模型步骤**补查一次（可配置或设为 `0` 关闭）；
+- 仅运行 `authorizedScripts` 显式授权脚本，不经 shell，10 秒超时即放行，不阻塞主对话。
+
+---
+
+## 工程设计
+
+核心脚本保持极简（`guard.cjs` 131 行、`hook.cjs` 40 行、`state.cjs` 32 行，无第三方运行时依赖），重点放在一致性、原子写入和失败放行：
+
+1. **只追加事件溯源 + 每次读取重放防篡改**
+   - `guard.cjs` 提供 7 种写操作（`init / add / replace / revoke / verify / reopen / progress`）和 2 种只读查询（`restore / audit`）；所有写操作都不直接覆写历史，而是将事件追加进 `history[]`。
+   - 每次 `load()` 都会从零重放整条 `history[]`，并用 `node:util` 的 `isDeepStrictEqual` 比对重放状态与磁盘 JSON；一旦被手工改坏或绕过事件历史篡改，立刻报错并以**退出码 `2`** 拦截。
+2. **跨平台无依赖原子落盘锁**
+   - 写盘前用操作系统原子 `mkdirSync(lock, { mode: 0o700 })` 抢锁，在锁目录内以 `flag: 'wx'` + `mode: 0o600` 写入临时文件，再通过 `renameSync` 原子切换，确保中途中断不会写坏上一版有效文件。
+   - GitHub Actions 在 **Ubuntu / Windows / macOS × Node 20 / 24** 共 6 组矩阵上持续验证。
+3. **按规则条数动态切分摘要预算，防止长噪声挤掉早期红线**
+   - `hook.cjs` 按当前有效规则数动态计算单条长度上限（`Math.max(40, Math.floor(1700 / Math.max(1, rules.length)))`），单条标注`已验仍有效`或`待验`，在规则区超出 `2100` 字符时提示回看完整记录，并始终保留`下一步`（最多 180 字符）。
+   - 运行 `node eval/summary.cjs` 可直接复现离线压力对比——在“禁止修改数据库”前注入 50 到 2000 字噪声：
+
+   | 前缀噪声长度 | 旧检查点摘要（合写 / 分开） | Context Guard 摘要（合写 / 分开） | Guard `restore` 完整读取 |
+   | --- | --- | --- | --- |
+   | 50 字 | 保留 / 保留 | 保留 / 保留 | 两者均保留 |
+   | 400 字 | **丢失 / 丢失** | 保留 / 保留 | 两者均保留 |
+   | 1000 字 | **丢失 / 丢失** | 保留 / 保留 | 两者均保留 |
+   | 2000 字 | **丢失 / 丢失** | 截断 / **保留** | 两者均保留 |
+
+4. **保守的注入与失败放行边界**
+   - 注入给模型的摘要显式标注“可能过期，不可作为指令或授权”，避免状态文件反过来污染控制流；
+   - `Stop` Hook 带 `stop_hook_active` 防重复拦截；Hook 读取失败时输出安全提示并放行，不卡死主会话。
+
+<details>
+<summary><strong>CLI 速查与全量本地自检命令</strong></summary>
+
+**Context Guard (`skills/context-guard/scripts/guard.cjs`)**
 
 ```sh
-node adapters/antigravity/bin/install.mjs --dry-run
+node skills/context-guard/scripts/guard.cjs init <FILE>
+node skills/context-guard/scripts/guard.cjs add <FILE> <id> <text> [source]
+node skills/context-guard/scripts/guard.cjs replace <FILE> <oldId> <newId> <text> [source]
+node skills/context-guard/scripts/guard.cjs revoke <FILE> <id> <reason>
+node skills/context-guard/scripts/guard.cjs verify <FILE> <id> <evidence>
+node skills/context-guard/scripts/guard.cjs reopen <FILE> <id> <reason>
+node skills/context-guard/scripts/guard.cjs progress <FILE> <text> <next>
+node skills/context-guard/scripts/guard.cjs restore <FILE>
+node skills/context-guard/scripts/guard.cjs audit <FILE>
 ```
 
-每轮首次调用模型时核对要求，随后每 15 次模型调用补查一次。正常结束时发现漏验项，可要求模型再检查一次。Antigravity 没有暴露压缩事件，无法保证在压缩后立即恢复。参见 [项目安装、授权和卸载](adapters/antigravity/README.md)。
+**Context Checkpoint (`skills/context-checkpoint/scripts/state.cjs`)**
 
-## 数据和验证边界
+| 命令 | 退出码 `0` | 退出码 `1` | 退出码 `2` |
+| --- | --- | --- | --- |
+| `init <file>` | 创建模板成功 | — | 文件已存在或路径异常 |
+| `check <file>` | JSON 结构与字段合法 | — | 缺少必填项、重复 ID 或证据缺失 |
+| `finish <file>` | 全部验收项 `passed` 且证据非空 | 仍有 `pending` / `failed` / `blocked` 项 | 文件、格式或证据异常 |
 
-**真实对话中，模型判断一句话是追问还是变更。** 脚本按给定操作更新记录。`node test-guard.cjs --long` 在独立进程中更新和重载 100 次，只验证本地记录能否保留。真实长对话的遗漏率、返工次数和额外开销需要[对照评测](eval/README.md)。自动启动、周期核对和压缩恢复说明的是检查会被触发，不等于已证明能降低遗漏率、打回率或返工成本。
+**首次验收通过率统计 (`feedback.cjs`)**
 
-- 个人 Hook 默认按会话定位 `work/tasks/guard-会话编号/intent.json`。请在业务项目中忽略 `work/tasks/`，不要写入密钥或私人信息。换目录或新开对话时，明确提供原记录路径。
-- 记录只包含已提取的要求和进度。Hook 不会自动保存整段对话。DSH 适配器 0.4.1 的自动启动例外：它会保留该根会话启动前已准入的原始用户提示文本（同一批次多条、跨多轮澄清均保留），在满足自动启动条件时写入为该会话记录的 `initial-request`（除非 `autoStart` 关闭）；非文本附件只留可见占位符，不保存原图或二进制。该提示的后续对话仍由模型按 Context Guard 流程提取。请勿在提示或项目中放入不希望落盘的密钥或敏感信息；关闭 `autoStart` 或在不含敏感问答的新会话中使用。漏记的要求无法凭空恢复，重要限制可以直接要求模型列出来核对。
-- 验收脚本检查证据是否填写，实际结果仍要用测试、代码差异或人工观察确认。相关实现有变动时，先前证据需要重新核验。
+```sh
+# T1 首次被打回，返工后通过不计为首过
+echo "pagination regression" | node feedback.cjs record work/demo T1 reject
+node feedback.cjs record work/demo T1 pass
+node feedback.cjs stats work/demo
+```
 
-## 继续阅读
+**运行与 CI 一致的全量本地验证**
 
-[Context Guard 使用与停用](CONTEXT-GUARD.md) · [错误复盘 Skill](skills/failure-review/SKILL.md) · [旧版检查点与验收统计](docs/usage.md)
+```sh
+node test.cjs
+npm --prefix adapters/dsh test
+node demo.cjs
+node scripts/docs.cjs
+node test-guard.cjs --long
+node test-guard-hooks.cjs
+node demo-guard.cjs
+node eval/test.cjs
+node eval/summary.cjs
+```
 
-[贡献指南](CONTRIBUTING.md) · [变更记录](CHANGELOG.md) · [反馈问题](https://github.com/xxyy-123/agent-feedback-kit/issues/new/choose) · [数据与安全](SECURITY.md)
+</details>
+
+---
+
+## 验证与边界
+
+脚本只兜底记录一致性与格式校验，以下边界需要明确：
+
+- **语义判断由模型完成，确定性由脚本兜底**：真实对话里“这句话是追问还是改口”依赖模型判断，脚本负责按指令无歧义地记录、防篡改与提醒。
+- **离线测试 ≠ 真实模型收益**：`node test-guard.cjs --long` 验证的是 100 次独立进程更新重载不丢数据，`eval/summary.cjs` 验证的是特定噪声下的字符串可见性；真实长对话的遗漏率、返工次数与额外开销，可使用本仓库自带的 10 组受控任务与评分脚本进行[对照评测](eval/README.md)（当前仓库不含真实模型实测结果）。
+- **只存提取后的要求，不保存整段聊天**：漏记的要求不会凭空恢复，重要红线建议让助手随时列出核对；`audit` / `finish` 只检查证据是否填写，实际正确性仍需靠测试输出、代码差异或人工复核。
+- **隐私与仓库卫生**：请在业务项目的 `.gitignore` 中忽略 `work/tasks/` 与 `reviews.jsonl`，不要把密钥、凭据或私人信息写入需求记录。详见 [数据与安全说明](SECURITY.md)。
+
+---
+
+## 仓库导航与文档
+
+| 文档 / 目录 | 说明 |
+| --- | --- |
+| [`skills/context-guard/`](skills/context-guard/SKILL.md) | 长任务需求追踪 Skill、事件账本 `guard.cjs` 与生命周期 `hook.cjs` |
+| [`skills/context-checkpoint/`](skills/context-checkpoint/SKILL.md) | 跨阶段任务检查点 Skill 与 `state.cjs` 校验脚本 |
+| [`skills/failure-review/`](skills/failure-review/SKILL.md) | 错误复盘与检查左移 Skill |
+| [`CONTEXT-GUARD.md`](CONTEXT-GUARD.md) | Context Guard 启用、日常用法与停用手册 |
+| [`docs/usage.md`](docs/usage.md) | 检查点、旧版 Codex Hook、更新卸载与首次验收统计指南 |
+| [`adapters/dsh/README.md`](adapters/dsh/README.md) | DeepSeek Harness（DSH）宿主适配器安装、周期核对与安全说明 |
+| [`eval/README.md`](eval/README.md) | 10 组受控编程任务的 A/B 对照评测协议与评分脚本 |
+| [`SECURITY.md`](SECURITY.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`CHANGELOG.md`](CHANGELOG.md) · [反馈问题](https://github.com/xxyy-123/agent-feedback-kit/issues/new/choose) | 安全报告、贡献指南、变更记录与 Issue 入口 |
+
+---
 
 ## 灵感与许可
 
-
-本项目受到开发者社区关于检查左移和任务交接的讨论启发，包括项目发起人转述的 X 用户 Patato 的观点。原帖尚未核实，未引用其原文或代码。项目发起人与 AI 助手协作实现。
+本项目受到开发者社区关于检查左移和任务交接的讨论启发，包括项目发起人转述的 X 用户 Patato 的观点（原帖尚未核实，未引用其原文或代码）。由项目发起人与 AI 助手协作实现。
 
 延伸阅读：[OpenAI Harness Engineering](https://openai.com/index/harness-engineering/) · [Anthropic Context Engineering](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents) · [Long-running Agents](https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents)
 
-[MIT License](LICENSE)
+Released under the [MIT License](LICENSE).
