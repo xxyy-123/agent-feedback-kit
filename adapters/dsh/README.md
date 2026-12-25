@@ -107,9 +107,9 @@ DSH 的会话通常会长期复用，而旧的 DSH 适配器会在每个真实�
 模型步骤上执行授权脚本。即使只是“改个错别字”或与 Context Guard 无关的短对话，实际安装了
 `hook.cjs` 也会返回静态使用说明，于是上下文里会多出一条用户角色的 Hook 提醒。
 
-- `requireGuardState: true`（省略该字段也使用 `true`）把**当前会话自己的真实记录文件存在性**作为
-  opt-in 边界。适配器只检查存在性，不解析、不缓存、不恢复需求正文；记录内容仍完全由
-  Context Guard 管理。另一会话的 id 不同，不能借当前会话的记录启用。
+- `requireGuardState: true`（省略该字段也使用 `true`）把**当前会话自己的真实记录文件**作为
+  opt-in 边界。适配器只检查该文件的路径与文件元数据（用于识别记录代际），不解析、不缓存、
+  不恢复需求正文；记录内容仍完全由 Context Guard 管理。另一会话的 id 不同，不能借当前会话的记录启用。
 - 没有记录时 `SessionStart`、`UserPromptSubmit`、周期兜底、`PreCompact`/压缩恢复和 `Stop` 都不
   启动授权脚本，也不注入任何 Hook 消息；模型仍可从 DSH 的 Skill 目录正常加载
   `context-guard`，或由用户显式调用它。**该模式不再由 Hook 在首轮替模型做首次提醒**；若需要
@@ -118,8 +118,16 @@ DSH 的会话通常会长期复用，而旧的 DSH 适配器会在每个真实�
   直接静默；这与 `hook.cjs` 对带 `agent_id` 事件的拒绝规则一致，同时省去无用的子进程。
 - 记录存在后，本版保持原有行为：每个真实用户输入检查一次，每 `periodicCheckSteps` 个模型步骤
   兜底一次，Stop 仍最多续行一次。删除/归档本会话记录后，下一个生命周期事件起立即静默；
-  排队中的压缩恢复也会丢弃，之后重建记录不会复活旧要求。要彻底暂停 Hook 仍可设置
-  `enabled: false`。
+  之后重建记录就是一个新代际，不会复活旧要求。要彻底暂停 Hook 仍可设置 `enabled: false`。
+- 每次由适配器投递的 Hook 消息都携带产生它时的记录代际（`source.recordRevision`）。删除并重建、
+  或记录被改写使代际变化时，适配器会从 live inbox 撤回尚未 claim 的旧消息，并在下一
+  `agent/pre-step` 过滤 DSH 已 claim 的旧消息；已经启动但尚未返回的 SessionStart、Stop、
+  压缩前/后 Hook 也会在 await 返回后重新核对代际。代际只覆盖本适配器的消息，不能撤回模型
+  已经在该次调用里读过的历史。被撤回的旧 Stop 不计入新代际本轮的续行配额；压缩恢复则在第一个
+  await 前一次性 claim 全部待投递项，避免 timer 与 pre-step 重复投递同一份恢复文本。脚本失败、
+  无输出和 `requireGuardState: false` 的旧行为不变。
+  DSH 在 pre-step 结果没有任何消息时会直接结束本轮，因此“释放续行配额”只保证之后再次进入 Stop
+  时不被旧代际占用，不保证同一 turn 会主动重新运行 Stop；下一轮或下一条真实用户消息会恢复核对。
 - 该开关是 **DSH 适配器本地配置**，不写入共享 `SKILL.md`，不改变 `guard.cjs`/`hook.cjs`，
   也不改变 Codex 或 Antigravity 的适配器。
 
@@ -172,7 +180,7 @@ DSH 的会话通常会长期复用，而旧的 DSH 适配器会在每个真实�
   启动脚本；中止不会把已拒绝的 pre-step 决策变成接受。
 - `Stop` 双重防循环：首次以当前 `turn` 为键允许一次续行；同一 turn 再次询问时向脚本传
   `stop_hook_active: true`，且即使第三方脚本忽略该字段，适配器也不会再次 steer。新的真实用户
-  消息会清除当前 turn 的 Stop 限制。
+  消息会清除当前 turn 的 Stop 限制；尚未投递就被删除/替换记录撤回的旧 Stop 也会释放该配额。
 - 状态按 agent 会话分别保存；同一工作目录下的另一个会话不会读取前一会话的需求，Context Guard
   根据 `session_id` 定位自己的 `work/tasks/guard-<session_id>/intent.json`。脚本是独立子进程，
   记录文件损坏也不会导致插件崩溃。`agent/disposed` 与 `dispose` 会清理内存状态和定时器。
@@ -197,7 +205,9 @@ node --test test/bridge.test.mjs test/plugin.test.mjs test/periodic.test.mjs tes
 - `plugin.test.mjs`：真实 `apply(ctx)` 生命周期；启动、真实用户核对、工具步骤不重复、原生自动/手动
   压缩 PreCompact+恢复、失败压缩静默、Stop 循环边界、prompt 重置、诊断不含正文、禁用与 dispose。
 - `on-demand.test.mjs`：默认按需启用；无记录时不启动 Hook/注入/续行，建档后正常核对与兜底，
-  删除记录后立即静默；子会话不能用父会话记录启用；不消费或缓存需求内容。
+  删除记录后立即静默；子会话不能用父会话记录启用；不消费或缓存需求内容；记录删除/重建时
+  撤回或过滤旧 inbox 消息，慢 UserPromptSubmit/SessionStart/Stop/压缩恢复不得跨越代际投递；
+  撤回旧 Stop 释放新代际的续行配额，并发待投递的压缩恢复不会被重复 claim。
 - `periodic.test.mjs`：默认 15 步触发、前 14 步不触发、连续两个间隔、可配置 3 步、真实用户消息与
   压缩恢复抢占并重置、Stop 联合、`0` 完全关闭。
 - `setup.test.mjs`：自动发现 DSH skill、相对路径、保留设置、去重授权、迁移 `hooksFile`、坏配置不

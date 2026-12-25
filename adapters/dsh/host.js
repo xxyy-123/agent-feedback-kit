@@ -1,4 +1,5 @@
-import { appendFileSync, existsSync, mkdirSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { appendFileSync, mkdirSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 import {
   PLUGIN_NAME,
@@ -103,23 +104,97 @@ export function apply(ctx) {
   // Context Guard's hook contract already rejects subagents (agent_id is set)
   // and resolves its record only from session_id + cwd. Mirror just enough of
   // that locator to avoid spawning the script while the session has no record.
-  function hasContextGuardRecord(agent) {
-    if (agent?.session?.header?.origin === 'subagent') return false
+  //
+  // The identity must represent the file at this path, not merely that a file
+  // exists. Deleting and recreating guard-<session>/intent.json starts a new
+  // guard epoch; a pre-step or hook that began under the old file must not
+  // deliver its result into the new one. Include change/birth time and the
+  // platform file identity so an in-place rewrite is also a different epoch.
+  function guardRecordRevision(agent) {
+    if (agent?.session?.header?.origin === 'subagent') return null
     const sessionId = sessionIdOf(agent)
     const cwd = cwdOf(agent)
-    if (typeof sessionId !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(sessionId)) return false
-    if (!isAbsolute(cwd)) return false
+    if (typeof sessionId !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(sessionId)) return null
+    if (!isAbsolute(cwd)) return null
     try {
-      return existsSync(join(cwd, 'work', 'tasks', `guard-${sessionId}`, 'intent.json'))
+      const path = join(cwd, 'work', 'tasks', `guard-${sessionId}`, 'intent.json')
+      const stat = statSync(path, { bigint: true })
+      if (!stat.isFile()) return null
+      const identity = [
+        stat.dev,
+        stat.ino,
+        stat.size,
+        stat.mtimeNs,
+        stat.ctimeNs,
+        stat.birthtimeNs,
+      ].map(String).join(':')
+      return createHash('sha256').update(identity).digest('hex').slice(0, 24)
     } catch {
-      return false
+      return null
     }
   }
 
-  function hooksActive(agent, settings) {
-    return settings.enabled && (
-      settings.requireGuardState === false || hasContextGuardRecord(agent)
-    )
+  // The revision travels with every message this adapter hands to DSH. When
+  // DSH later claims an already-injected message at pre-step, we can decide
+  // from the current record whether it is still safe to show it to the model.
+  // A truthy constant is deliberate for the compatibility switch: in that
+  // mode active hooks have no record to identify, and opt-out behavior stays
+  // unconditional.
+  function activationRevision(agent, settings) {
+    if (!settings.enabled) return null
+    if (settings.requireGuardState === false) return 'legacy'
+    return guardRecordRevision(agent)
+  }
+
+  function isAdapterHookMessage(message) {
+    return message?.source?.kind === PLUGIN_NAME && message?.source?.form === 'hook'
+  }
+
+  function hasCurrentRevision(message, revision) {
+    return isAdapterHookMessage(message) && message.source.recordRevision === revision
+  }
+
+  // An inactive record cannot retract a message once DSH has claimed it into
+  // `decision.messages`, so remove the plugin's own stale deliveries there and
+  // cancel any such delivery still waiting in the live inbox. This covers the
+  // whole gap between inject() and the next model call, including deleting and
+  // recreating the record before any lifecycle callback observed the gap.
+  function keepCurrentDeliveries(state, decision, revision = activationRevision(state.agent, resolveSettings())) {
+    const incoming = Array.isArray(decision.messages) ? decision.messages : []
+    let discardedStop = false
+    const kept = incoming.filter((message) => (
+      !isAdapterHookMessage(message) || hasCurrentRevision(message, revision)
+    ))
+    for (const message of incoming) {
+      if (!kept.includes(message) && isAdapterHookMessage(message) && message.source.event === 'Stop') {
+        discardedStop = true
+      }
+    }
+
+    for (const queue of [state.agent?.inbox?.nextStep, state.agent?.inbox?.nextTurn]) {
+      // inbox.remove() splices the live queue, so iterate over a snapshot to
+      // avoid skipping the next stale entry when adjacent entries are stale.
+      for (const message of [...(queue ?? [])]) {
+        if (!isAdapterHookMessage(message) || hasCurrentRevision(message, revision)) continue
+        if (message.source.event === 'Stop') discardedStop = true
+        try {
+          state.agent.inbox.remove(message.id)
+        } catch {
+          // The message may have been claimed or the inbox may be synthetic.
+          // A claimed copy is still excluded from decision.messages above.
+        }
+      }
+    }
+
+    // A Stop continuation that was retracted before delivery must not consume
+    // the one-continuation latch of the new record epoch for the same turn.
+    if (discardedStop) state.stopTurn = null
+    if (kept.length === incoming.length) return decision
+    return { ...decision, messages: kept }
+  }
+
+  function currentRevision(agent, expected) {
+    return activationRevision(agent, resolveSettings()) === expected
   }
 
   // A removed guard record must not leave a delayed compaction restoration
@@ -165,8 +240,22 @@ export function apply(ctx) {
       if (!texts.length || disposed || states.get(state.key) !== state) return
 
       try {
-        if (!hooksActive(state.agent, resolveSettings())) return
-        state.agent.inject(createHookMessage('SessionStart', texts.join('\n\n'), { phase: 'compact' }))
+        if (disposed || states.get(state.key) !== state || state.agent !== delivery.agent) return
+        if (!currentRevision(state.agent, delivery.revision)) {
+          record({
+            event: 'compaction/restore',
+            status: 'discarded',
+            reason: 'guard-record-changed',
+            phase: 'compact',
+          })
+          return
+        }
+        // The revision is checked synchronously before inject(); a record
+        // removed afterwards is handled when DSH next claims this message.
+        state.agent.inject(createHookMessage('SessionStart', texts.join('\n\n'), {
+          phase: 'compact',
+          recordRevision: delivery.revision,
+        }))
         record({ event: 'hook', hookEvent: 'SessionStart', phase: 'compact', status: 'injected', texts: 1, wakeup: false })
       } catch (error) {
         record({ event: 'compaction/restore', status: 'error', level: 'warn', error: errorText(error) })
@@ -175,12 +264,18 @@ export function apply(ctx) {
     delivery.timer.unref?.()
   }
 
-  async function claimCompactionDeliveries(state) {
+  async function claimCompactionDeliveries(state, revision) {
     const pending = state.pendingCompactions.splice(0)
     const additions = []
+    // Claim every pending delivery before the first await. Otherwise the
+    // timer for a later delivery can fire while an earlier one is awaited,
+    // injecting it and then letting this loop add the same text a second time.
     for (const delivery of pending) {
       delivery.claimed = true
       if (delivery.timer) clearTimeout(delivery.timer)
+    }
+    for (const delivery of pending) {
+      if (delivery.agent !== state.agent || delivery.revision !== revision) continue
       let texts
       try {
         texts = await delivery.texts
@@ -189,7 +284,13 @@ export function apply(ctx) {
         continue
       }
       const joined = texts.join('\n\n')
-      if (joined) additions.push({ eventName: 'SessionStart', text: joined, meta: { phase: 'compact' } })
+      if (joined) {
+        additions.push({
+          eventName: 'SessionStart',
+          text: joined,
+          meta: { phase: 'compact', recordRevision: revision },
+        })
+      }
     }
     return additions
   }
@@ -201,7 +302,8 @@ export function apply(ctx) {
     state.stopTurn = null
     try {
       const settings = resolveSettings()
-      if (!hooksActive(agent, settings) || aborted(signal)) return
+      const revision = activationRevision(agent, settings)
+      if (revision === null || aborted(signal)) return
 
       const input = {
         ...baseInput(agent, 'SessionStart'),
@@ -209,11 +311,15 @@ export function apply(ctx) {
       }
       const result = await executeHooks('SessionStart', input, settings)
       recordHookRun('SessionStart', result, { source: input.source })
-      if (aborted(signal) || !result.texts.length) return
+      if (aborted(signal) || !result.texts.length || !currentRevision(agent, revision)) return
 
       // During agent/created, inject() queues a next-step message without
       // waking the agent; it is consumed together with the first real prompt.
-      agent.inject(createHookMessage('SessionStart', result.texts.join('\n\n')))
+      // The revision makes that queued delivery rejectable if the record is
+      // removed or replaced before the message reaches a model call.
+      agent.inject(createHookMessage('SessionStart', result.texts.join('\n\n'), {
+        recordRevision: revision,
+      }))
     } catch (error) {
       record({ event: 'agent/created', status: 'error', level: 'warn', error: errorText(error) })
     }
@@ -221,11 +327,14 @@ export function apply(ctx) {
 
   ctx.on('agent/disposed', ({ agent } = {}) => {
     const key = agent?.id ?? agent?.session?.id
-    if (key) states.delete(key)
+    if (!key) return
+    const state = states.get(key)
+    if (state) discardCompactionState(state)
+    states.delete(key)
   })
 
   ctx.on('agent/pre-step', async (payload, next) => {
-    const decision = await next()
+    let decision = await next()
     if (!decision || decision.kind !== 'enter' || aborted(payload?.signal)) return decision
 
     const agent = payload?.agent
@@ -233,9 +342,20 @@ export function apply(ctx) {
     if (!state) return decision
 
     const additions = []
+    let revision = null
     try {
       const settings = resolveSettings()
-      if (!settings.enabled) return decision
+      revision = activationRevision(agent, settings)
+      // Also filter before the first await of any hook. DSH has already
+      // claimed these messages; returning the decision unchanged would show
+      // an inactive or replaced record's restore text to the model.
+      decision = keepCurrentDeliveries(state, decision, revision)
+      if (revision === null) {
+        state.modelSteps = 0
+        state.stopTurn = null
+        discardCompactionState(state)
+        return decision
+      }
 
       const incoming = Array.isArray(decision.messages) ? decision.messages : []
       const userMessages = incoming.filter(isRealUserMessage)
@@ -243,18 +363,12 @@ export function apply(ctx) {
 
       // An idle or unrelated DSH session must not pay for a hook process on
       // every prompt. A real Context Guard record is the opt-in boundary.
-      if (!hooksActive(agent, settings)) {
-        state.modelSteps = 0
-        state.stopTurn = null
-        discardCompactionState(state)
-        return decision
-      }
-
       // Automatic compaction can finish inside next(); consume its combined
       // PreCompact guidance and restoration before the next model call.
-      const compactedAdditions = await claimCompactionDeliveries(state)
+      const compactedAdditions = await claimCompactionDeliveries(state, revision)
       additions.push(...compactedAdditions)
       if (aborted(payload.signal)) return decision
+      if (!currentRevision(agent, revision)) return keepCurrentDeliveries(state, decision)
 
       // Periodic requirement checking is a fallback for hosts/compression
       // engines that never expose native compaction events. Count only model
@@ -287,11 +401,12 @@ export function apply(ctx) {
         const result = await executeHooks('UserPromptSubmit', input, settings)
         recordHookRun('UserPromptSubmit', result)
         if (aborted(payload.signal)) return decision
+        if (!currentRevision(agent, revision)) return keepCurrentDeliveries(state, decision)
         if (result.texts.length) {
           additions.push({
             eventName: 'UserPromptSubmit',
             text: result.texts.join('\n\n'),
-            meta: {},
+            meta: { recordRevision: revision },
           })
         }
       }
@@ -313,11 +428,12 @@ export function apply(ctx) {
           modelSteps: periodicCounter,
         })
         if (aborted(payload.signal)) return decision
+        if (!currentRevision(agent, revision)) return keepCurrentDeliveries(state, decision)
         if (result.texts.length) {
           additions.push({
             eventName: 'UserPromptSubmit',
             text: result.texts.join('\n\n'),
-            meta: { phase: 'periodic' },
+            meta: { phase: 'periodic', recordRevision: revision },
           })
         }
       }
@@ -325,7 +441,9 @@ export function apply(ctx) {
       record({ event: 'agent/pre-step', status: 'error', level: 'warn', error: errorText(error) })
     }
 
-    if (!additions.length || aborted(payload.signal)) return decision
+    if (revision === null || aborted(payload.signal)) return decision
+    if (!currentRevision(agent, revision)) return keepCurrentDeliveries(state, decision)
+    if (!additions.length) return decision
     const messages = Array.isArray(decision.messages) ? [...decision.messages] : []
     for (const addition of additions) {
       messages.push(createHookMessage(addition.eventName, addition.text, addition.meta))
@@ -339,7 +457,8 @@ export function apply(ctx) {
     if (!state) return
     try {
       const settings = resolveSettings()
-      if (!hooksActive(agent, settings)) return
+      const revision = activationRevision(agent, settings)
+      if (revision === null) return
 
       const stopHookActive = state.stopTurn === turn
       const input = {
@@ -348,7 +467,7 @@ export function apply(ctx) {
       }
       const result = await executeHooks('Stop', input, settings)
       recordHookRun('Stop', result, { stop_hook_active: input.stop_hook_active })
-      if (aborted(signal) || !result.texts.length) return
+      if (aborted(signal) || !result.texts.length || !currentRevision(agent, revision)) return
       // Enforce the loop bound in the host adapter as well as passing the
       // Codex-compatible flag. A third-party hook that ignores
       // stop_hook_active must not be able to steer this turn forever.
@@ -358,7 +477,9 @@ export function apply(ctx) {
       // both Stop decision:block reasons and systemMessage steer one more step.
       // stop_hook_active prevents the same turn from looping forever.
       state.stopTurn = turn
-      agent.steer(createHookMessage('Stop', result.texts.join('\n\n')))
+      agent.steer(createHookMessage('Stop', result.texts.join('\n\n'), {
+        recordRevision: revision,
+      }))
     } catch (error) {
       record({ event: 'agent/turn-stopping', status: 'error', level: 'warn', error: errorText(error) })
     }
@@ -374,7 +495,8 @@ export function apply(ctx) {
     try {
       if (event.type === 'compaction/start') {
         const settings = resolveSettings()
-        if (!hooksActive(state.agent, settings)) return
+        const revision = activationRevision(state.agent, settings)
+        if (revision === null) return
         const input = {
           ...baseInput(state.agent, 'PreCompact'),
           trigger: data.turn === null ? 'manual' : 'auto',
@@ -391,7 +513,13 @@ export function apply(ctx) {
           record({ event: 'hook', hookEvent: 'PreCompact', status: 'error', level: 'warn', error: errorText(error) })
           return []
         })
-        compactions.set(session.id, { compactionId: data.compactionId, precompact, state })
+        compactions.set(session.id, {
+          compactionId: data.compactionId,
+          precompact,
+          state,
+          agent: state.agent,
+          revision,
+        })
         return
       }
 
@@ -406,8 +534,14 @@ export function apply(ctx) {
       if (entry.state !== state) return
 
       const settings = resolveSettings()
-      if (!hooksActive(state.agent, settings)) {
-        record({ event: 'compaction/end', status: 'skipped', reason: 'guard-record-absent', compactionId: data.compactionId })
+      const revision = activationRevision(state.agent, settings)
+      if (revision === null || revision !== entry.revision || state.agent !== entry.agent) {
+        record({
+          event: 'compaction/end',
+          status: 'skipped',
+          reason: revision === null ? 'guard-record-absent' : 'guard-record-changed',
+          compactionId: data.compactionId,
+        })
         return
       }
       const restoreInput = {
@@ -423,7 +557,13 @@ export function apply(ctx) {
       })
 
       const texts = Promise.all([entry.precompact, restore]).then(([before, after]) => dedupeTexts([...before, ...after]))
-      const delivery = { claimed: false, texts, timer: null }
+      const delivery = {
+        claimed: false,
+        texts,
+        timer: null,
+        revision,
+        agent: state.agent,
+      }
       state.pendingCompactions.push(delivery)
       // Automatic compaction is claimed by the in-flight pre-step. For a
       // manual compaction (no open pre-step) inject without waking so the
