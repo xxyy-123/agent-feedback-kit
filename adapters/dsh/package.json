@@ -11,6 +11,7 @@
     "./package.json": "./package.json"
   },
   "files": [
+    "runtime.mjs",
     "host.js",
     "bridge.js",
     "bin/setup.mjs",

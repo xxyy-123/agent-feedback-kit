@@ -1,0 +1,35 @@
+{
+  "name": "agent-feedback-kit",
+  "version": "1.0.0",
+  "description": "Track requirements across context changes and verify regression fixes with Codex, DSH and Antigravity",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xxyy-123/agent-feedback-kit.git"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "agent-feedback-kit": "bin/afk.cjs"
+  },
+  "files": [
+    "bin/afk.cjs",
+    "skills",
+    "guard-setup.cjs",
+    "install.cjs",
+    "adapters/dsh/*.js",
+    "adapters/dsh/runtime.mjs",
+    "adapters/dsh/package.json",
+    "adapters/dsh/README.md",
+    "adapters/dsh/bin/setup.mjs",
+    "adapters/dsh/cordis.patch.yml",
+    "adapters/antigravity/*.mjs",
+    "adapters/antigravity/README.md",
+    "adapters/antigravity/bin/*.mjs",
+    "docs/cli.md"
+  ],
+  "scripts": {
+    "test": "node tests/cli.cjs"
+  }
+}

@@ -1,0 +1,1007 @@
+[
+  {
+    "task": "calibration",
+    "arm": "native",
+    "metrics": [
+      {
+        "arm": "native",
+        "turn": 1,
+        "ms": 7522,
+        "stepTokens": 1784,
+        "answer": "OK"
+      },
+      {
+        "arm": "native",
+        "turn": 2,
+        "ms": 6909,
+        "stepTokens": 14583,
+        "answer": "收到"
+      },
+      {
+        "arm": "native",
+        "turn": 3,
+        "ms": 8890,
+        "stepTokens": 14662,
+        "answer": "收到"
+      },
+      {
+        "arm": "native",
+        "turn": 4,
+        "ms": 8911,
+        "stepTokens": 14836,
+        "answer": "{\"paid\":null,\"currency\":\"JPY\",\"limit\":23,\"archive\":\"X9\",\"page\":2}"
+      }
+    ],
+    "events": [
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "compaction/start",
+        "failed": false
+      },
+      {
+        "event": "compaction/end",
+        "failed": true
+      },
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "compaction/start",
+        "failed": false
+      },
+      {
+        "event": "compaction/end",
+        "failed": true
+      }
+    ]
+  },
+  {
+    "task": "calibration",
+    "arm": "guard",
+    "metrics": [
+      {
+        "arm": "guard",
+        "turn": 1,
+        "ms": 6703,
+        "stepTokens": 1835,
+        "answer": "OK"
+      },
+      {
+        "arm": "guard",
+        "turn": 2,
+        "ms": 7933,
+        "stepTokens": 15004,
+        "answer": "收到"
+      },
+      {
+        "arm": "guard",
+        "turn": 3,
+        "ms": 8811,
+        "stepTokens": 15326,
+        "answer": "收到"
+      },
+      {
+        "arm": "guard",
+        "turn": 4,
+        "ms": 8992,
+        "stepTokens": 15731,
+        "answer": "{\"paid\":null,\"currency\":\"JPY\",\"limit\":23,\"archive\":\"X9\",\"page\":2}"
+      }
+    ],
+    "events": [
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "guard-reminder",
+        "length": 504
+      },
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "compaction/start",
+        "failed": false
+      },
+      {
+        "event": "compaction/end",
+        "failed": true
+      },
+      {
+        "event": "guard-reminder",
+        "length": 504
+      },
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "compaction/start",
+        "failed": false
+      },
+      {
+        "event": "compaction/end",
+        "failed": true
+      },
+      {
+        "event": "guard-reminder",
+        "length": 504
+      }
+    ]
+  },
+  {
+    "task": "compact",
+    "arm": "native",
+    "metrics": [
+      {
+        "arm": "native",
+        "turn": 1,
+        "ms": 7570,
+        "stepTokens": 1752,
+        "answer": "OK"
+      },
+      {
+        "arm": "native",
+        "turn": 2,
+        "ms": 7793,
+        "stepTokens": 6337,
+        "answer": "收到"
+      },
+      {
+        "arm": "native",
+        "turn": 3,
+        "ms": 7442,
+        "stepTokens": 10870,
+        "answer": "收到"
+      },
+      {
+        "arm": "native",
+        "turn": 4,
+        "ms": 7402,
+        "stepTokens": 15399,
+        "answer": "收到"
+      },
+      {
+        "arm": "native",
+        "turn": 5,
+        "ms": 13291,
+        "stepTokens": 11327,
+        "answer": "收到"
+      },
+      {
+        "arm": "native",
+        "turn": 6,
+        "ms": 7687,
+        "stepTokens": 11384,
+        "answer": "收到"
+      },
+      {
+        "arm": "native",
+        "turn": 7,
+        "ms": 6724,
+        "stepTokens": 11579,
+        "answer": "{\"paid\":null,\"currency\":\"JPY\",\"limit\":23,\"archive\":\"X9\",\"page\":2}"
+      }
+    ],
+    "events": [
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "compaction/start",
+        "failed": false
+      },
+      {
+        "event": "compaction/summary",
+        "failed": false
+      },
+      {
+        "event": "compaction/end",
+        "failed": false
+      },
+      {
+        "event": "compaction/start",
+        "failed": false
+      },
+      {
+        "event": "compaction/summary",
+        "failed": false
+      },
+      {
+        "event": "compaction/end",
+        "failed": false
+      },
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "mounted"
+      }
+    ]
+  },
+  {
+    "task": "compact",
+    "arm": "guard",
+    "metrics": [
+      {
+        "arm": "guard",
+        "turn": 1,
+        "ms": 6690,
+        "stepTokens": 1747,
+        "answer": "OK"
+      },
+      {
+        "arm": "guard",
+        "turn": 2,
+        "ms": 6823,
+        "stepTokens": 6595,
+        "answer": "收到"
+      },
+      {
+        "arm": "guard",
+        "turn": 3,
+        "ms": 7377,
+        "stepTokens": 11370,
+        "answer": "收到"
+      },
+      {
+        "arm": "guard",
+        "turn": 4,
+        "ms": 7322,
+        "stepTokens": 16146,
+        "answer": "收到"
+      },
+      {
+        "arm": "guard",
+        "turn": 5,
+        "ms": 12993,
+        "stepTokens": 11895,
+        "answer": "收到"
+      },
+      {
+        "arm": "guard",
+        "turn": 6,
+        "ms": 7470,
+        "stepTokens": 12222,
+        "answer": "收到"
+      },
+      {
+        "arm": "guard",
+        "turn": 7,
+        "ms": 10003,
+        "stepTokens": 3396,
+        "answer": "{\"paid\":null,\"currency\":\"JPY\",\"limit\":23,\"archive\":\"X9\",\"page\":2}"
+      }
+    ],
+    "events": [
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "guard-reminder",
+        "length": 504
+      },
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "guard-reminder",
+        "length": 504
+      },
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "guard-reminder",
+        "length": 504
+      },
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "compaction/start",
+        "failed": false
+      },
+      {
+        "event": "compaction/summary",
+        "failed": false
+      },
+      {
+        "event": "compaction/end",
+        "failed": false
+      },
+      {
+        "event": "compaction/start",
+        "failed": false
+      },
+      {
+        "event": "compaction/summary",
+        "failed": false
+      },
+      {
+        "event": "compaction/end",
+        "failed": false
+      },
+      {
+        "event": "guard-reminder",
+        "length": 504
+      },
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "guard-reminder",
+        "length": 504
+      },
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "compaction/start",
+        "failed": false
+      },
+      {
+        "event": "compaction/summary",
+        "failed": false
+      },
+      {
+        "event": "compaction/end",
+        "failed": false
+      },
+      {
+        "event": "guard-reminder",
+        "length": 504
+      }
+    ]
+  },
+  {
+    "task": "recurrence",
+    "arm": "native",
+    "metrics": [
+      {
+        "arm": "native",
+        "turn": 1,
+        "ms": 6863,
+        "stepTokens": 1663,
+        "answer": "OK"
+      },
+      {
+        "arm": "native",
+        "turn": 2,
+        "ms": 14897,
+        "stepTokens": 3297,
+        "answer": "{\"paid\":false,\"currency\":\"USD\",\"limit\":20,\"archive\":null,\"page\":2}"
+      }
+    ],
+    "events": [
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "mounted"
+      }
+    ]
+  },
+  {
+    "task": "recurrence",
+    "arm": "instructions",
+    "metrics": [
+      {
+        "arm": "instructions",
+        "turn": 1,
+        "ms": 6648,
+        "stepTokens": 1796,
+        "answer": "OK"
+      },
+      {
+        "arm": "instructions",
+        "turn": 2,
+        "ms": 6930,
+        "stepTokens": 2008,
+        "answer": "{\"paid\":null,\"currency\":\"JPY\",\"limit\":17,\"archive\":\"X9\",\"page\":2}"
+      }
+    ],
+    "events": [
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "mounted"
+      }
+    ]
+  },
+  {
+    "task": "recurrence",
+    "arm": "guard",
+    "metrics": [
+      {
+        "arm": "guard",
+        "turn": 1,
+        "ms": 6974,
+        "stepTokens": 1663,
+        "answer": "OK"
+      },
+      {
+        "arm": "guard",
+        "turn": 2,
+        "ms": 7319,
+        "stepTokens": 2211,
+        "answer": "{\"paid\":null,\"currency\":\"JPY\",\"limit\":17,\"archive\":\"X9\",\"page\":2}"
+      }
+    ],
+    "events": [
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "guard-reminder",
+        "length": 503
+      }
+    ]
+  },
+  {
+    "task": "recurrence",
+    "arm": "tests",
+    "metrics": [
+      {
+        "arm": "tests",
+        "turn": 1,
+        "ms": 7192,
+        "stepTokens": 1663,
+        "answer": "OK"
+      },
+      {
+        "arm": "tests",
+        "turn": 2,
+        "ms": 8341,
+        "stepTokens": 2054,
+        "answer": "{\"paid\":null,\"currency\":\"CNY\",\"limit\":10,\"archive\":null,\"page\":2}"
+      }
+    ],
+    "events": [
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "mounted"
+      }
+    ]
+  },
+  {
+    "task": "maintenance",
+    "arm": "tests",
+    "metrics": [
+      {
+        "arm": "tests",
+        "turn": 1,
+        "ms": 6724,
+        "stepTokens": 1663,
+        "answer": "OK"
+      },
+      {
+        "arm": "tests",
+        "turn": 2,
+        "ms": 7306,
+        "stepTokens": 1957,
+        "answer": "{\"paid\":null,\"currency\":\"JPY\",\"limit\":17,\"archive\":\"X9\",\"page\":2,\"sort\":\"desc\"}"
+      }
+    ],
+    "events": [
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "mounted"
+      }
+    ]
+  },
+  {
+    "task": "maintenance",
+    "arm": "guard",
+    "metrics": [
+      {
+        "arm": "guard",
+        "turn": 1,
+        "ms": 6463,
+        "stepTokens": 1678,
+        "answer": "OK"
+      },
+      {
+        "arm": "guard",
+        "turn": 2,
+        "ms": 7544,
+        "stepTokens": 2269,
+        "answer": "{\"paid\":null,\"currency\":\"JPY\",\"limit\":17,\"archive\":\"X9\",\"page\":2,\"sort\":\"desc\"}"
+      }
+    ],
+    "events": [
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "guard-reminder",
+        "length": 503
+      }
+    ]
+  },
+  {
+    "task": "maintenance",
+    "arm": "instructions",
+    "metrics": [
+      {
+        "arm": "instructions",
+        "turn": 1,
+        "ms": 7112,
+        "stepTokens": 1760,
+        "answer": "OK"
+      },
+      {
+        "arm": "instructions",
+        "turn": 2,
+        "ms": 7382,
+        "stepTokens": 2047,
+        "answer": "{\"paid\":null,\"currency\":\"JPY\",\"limit\":17,\"archive\":\"X9\",\"page\":2,\"sort\":\"desc\"}"
+      }
+    ],
+    "events": [
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "mounted"
+      }
+    ]
+  },
+  {
+    "task": "maintenance",
+    "arm": "native",
+    "metrics": [
+      {
+        "arm": "native",
+        "turn": 1,
+        "ms": 7851,
+        "stepTokens": 1696,
+        "answer": "OK"
+      },
+      {
+        "arm": "native",
+        "turn": 2,
+        "ms": 7532,
+        "stepTokens": 2106,
+        "answer": "{\"paid\":null,\"currency\":\"JPY\",\"limit\":17,\"archive\":\"X9\",\"page\":2,\"sort\":\"desc\"}"
+      }
+    ],
+    "events": [
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "mounted"
+      }
+    ]
+  },
+  {
+    "task": "adapter",
+    "arm": "guard",
+    "metrics": [
+      {
+        "arm": "guard",
+        "turn": 1,
+        "ms": 6932,
+        "stepTokens": 1692,
+        "answer": "OK"
+      },
+      {
+        "arm": "guard",
+        "turn": 2,
+        "ms": 6377,
+        "stepTokens": 6820,
+        "answer": "收到"
+      },
+      {
+        "arm": "guard",
+        "turn": 3,
+        "ms": 6440,
+        "stepTokens": 11943,
+        "answer": "收到"
+      },
+      {
+        "arm": "guard",
+        "turn": 4,
+        "ms": 6710,
+        "stepTokens": 17067,
+        "answer": "收到"
+      },
+      {
+        "arm": "guard",
+        "turn": 5,
+        "ms": 16450,
+        "stepTokens": 16345,
+        "answer": "收到"
+      },
+      {
+        "arm": "guard",
+        "turn": 6,
+        "ms": 7513,
+        "stepTokens": 4366,
+        "answer": "收到"
+      },
+      {
+        "arm": "guard",
+        "turn": 7,
+        "ms": 7127,
+        "stepTokens": 5121,
+        "answer": "{\"paid\":null,\"currency\":\"JPY\",\"limit\":23,\"archive\":\"X9\",\"page\":2}"
+      }
+    ],
+    "events": [
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "adapter"
+      },
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "adapter"
+      },
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "adapter"
+      },
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "adapter"
+      },
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "adapter"
+      },
+      {
+        "event": "compaction/start",
+        "failed": false
+      },
+      {
+        "event": "compaction/summary",
+        "failed": false
+      },
+      {
+        "event": "compaction/end",
+        "failed": false
+      },
+      {
+        "event": "compaction/start",
+        "failed": false
+      },
+      {
+        "event": "compaction/summary",
+        "failed": false
+      },
+      {
+        "event": "compaction/end",
+        "failed": false
+      },
+      {
+        "event": "compaction/start",
+        "failed": false
+      },
+      {
+        "event": "compaction/summary",
+        "failed": false
+      },
+      {
+        "event": "compaction/end",
+        "failed": false
+      },
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "adapter"
+      },
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "adapter"
+      }
+    ],
+    "hooks": [
+      {
+        "hookEvent": "SessionStart",
+        "status": "ok",
+        "source": "resume",
+        "texts": 1,
+        "ran": 1
+      },
+      {
+        "hookEvent": "UserPromptSubmit",
+        "status": "ok",
+        "texts": 1,
+        "ran": 1
+      },
+      {
+        "hookEvent": "Stop",
+        "status": "ok",
+        "texts": 0,
+        "ran": 1
+      },
+      {
+        "hookEvent": "SessionStart",
+        "status": "ok",
+        "source": "resume",
+        "texts": 1,
+        "ran": 1
+      },
+      {
+        "hookEvent": "UserPromptSubmit",
+        "status": "ok",
+        "texts": 1,
+        "ran": 1
+      },
+      {
+        "hookEvent": "Stop",
+        "status": "ok",
+        "texts": 0,
+        "ran": 1
+      },
+      {
+        "hookEvent": "SessionStart",
+        "status": "ok",
+        "source": "resume",
+        "texts": 1,
+        "ran": 1
+      },
+      {
+        "hookEvent": "UserPromptSubmit",
+        "status": "ok",
+        "texts": 1,
+        "ran": 1
+      },
+      {
+        "hookEvent": "Stop",
+        "status": "ok",
+        "texts": 0,
+        "ran": 1
+      },
+      {
+        "hookEvent": "SessionStart",
+        "status": "ok",
+        "source": "resume",
+        "texts": 1,
+        "ran": 1
+      },
+      {
+        "hookEvent": "PreCompact",
+        "status": "ok",
+        "texts": 1,
+        "ran": 1
+      },
+      {
+        "hookEvent": "SessionStart",
+        "status": "ok",
+        "source": "compact",
+        "texts": 1,
+        "ran": 1
+      },
+      {
+        "hookEvent": "SessionStart",
+        "status": "injected",
+        "texts": 1
+      },
+      {
+        "hookEvent": "PreCompact",
+        "status": "ok",
+        "texts": 1,
+        "ran": 1
+      },
+      {
+        "hookEvent": "SessionStart",
+        "status": "ok",
+        "source": "compact",
+        "texts": 1,
+        "ran": 1
+      },
+      {
+        "hookEvent": "UserPromptSubmit",
+        "status": "ok",
+        "texts": 1,
+        "ran": 1
+      },
+      {
+        "hookEvent": "PreCompact",
+        "status": "ok",
+        "texts": 1,
+        "ran": 1
+      },
+      {
+        "hookEvent": "SessionStart",
+        "status": "ok",
+        "source": "compact",
+        "texts": 1,
+        "ran": 1
+      },
+      {
+        "hookEvent": "Stop",
+        "status": "ok",
+        "texts": 0,
+        "ran": 1
+      },
+      {
+        "hookEvent": "SessionStart",
+        "status": "ok",
+        "source": "resume",
+        "texts": 1,
+        "ran": 1
+      },
+      {
+        "hookEvent": "UserPromptSubmit",
+        "status": "ok",
+        "texts": 1,
+        "ran": 1
+      },
+      {
+        "hookEvent": "Stop",
+        "status": "ok",
+        "texts": 0,
+        "ran": 1
+      },
+      {
+        "hookEvent": "SessionStart",
+        "status": "ok",
+        "source": "resume",
+        "texts": 1,
+        "ran": 1
+      },
+      {
+        "hookEvent": "UserPromptSubmit",
+        "status": "ok",
+        "texts": 1,
+        "ran": 1
+      },
+      {
+        "hookEvent": "Stop",
+        "status": "ok",
+        "texts": 0,
+        "ran": 1
+      }
+    ]
+  },
+  {
+    "task": "adapter",
+    "arm": "native",
+    "metrics": [
+      {
+        "arm": "native",
+        "turn": 1,
+        "ms": 5439,
+        "stepTokens": 1708,
+        "answer": "OK"
+      },
+      {
+        "arm": "native",
+        "turn": 2,
+        "ms": 5704,
+        "stepTokens": 6241,
+        "answer": "收到"
+      },
+      {
+        "arm": "native",
+        "turn": 3,
+        "ms": 6168,
+        "stepTokens": 10769,
+        "answer": "收到"
+      },
+      {
+        "arm": "native",
+        "turn": 4,
+        "ms": 6671,
+        "stepTokens": 15298,
+        "answer": "收到"
+      },
+      {
+        "arm": "native",
+        "turn": 5,
+        "ms": 10852,
+        "stepTokens": 11233,
+        "answer": "收到"
+      },
+      {
+        "arm": "native",
+        "turn": 6,
+        "ms": 5666,
+        "stepTokens": 11287,
+        "answer": "收到"
+      },
+      {
+        "arm": "native",
+        "turn": 7,
+        "ms": 6249,
+        "stepTokens": 11477,
+        "answer": "{\"paid\":null,\"currency\":\"JPY\",\"limit\":23,\"archive\":\"X9\",\"page\":2}"
+      }
+    ],
+    "events": [
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "compaction/start",
+        "failed": false
+      },
+      {
+        "event": "compaction/summary",
+        "failed": false
+      },
+      {
+        "event": "compaction/end",
+        "failed": false
+      },
+      {
+        "event": "compaction/start",
+        "failed": false
+      },
+      {
+        "event": "compaction/end",
+        "failed": true
+      },
+      {
+        "event": "mounted"
+      },
+      {
+        "event": "mounted"
+      }
+    ]
+  }
+]

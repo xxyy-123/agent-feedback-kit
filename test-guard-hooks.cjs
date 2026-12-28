@@ -34,5 +34,9 @@ try {
   assert.ok(hook('Stop').systemMessage)
   op('verify','R3','依赖检查通过')
   assert.deepEqual(hook('Stop'),{})
+  fs.writeFileSync(file, '{broken')
+  const repeat={session_id:'alpha',cwd:root,hook_event_name:'Stop',stop_hook_active:true}
+  assert.deepEqual(JSON.parse(run([path.join(scripts,'hook.cjs')], JSON.stringify(repeat))), {})
+  assert.ok(hook('Stop').systemMessage)
   console.log('Hook scenarios passed')
 } finally {fs.rmSync(root,{recursive:true,force:true})}

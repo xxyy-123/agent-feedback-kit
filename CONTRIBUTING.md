@@ -8,6 +8,12 @@
 
 ```sh
 node test.cjs
+node tests/properties/check.cjs
+node tests/properties/mutations.cjs
+node --test tests/regression/review.test.cjs
+node tests/regression/demo.cjs
+node eval/recurrence.cjs --self-test
+node eval/replay.cjs
 npm --prefix adapters/dsh test
 npm --prefix adapters/antigravity test
 node test-guard.cjs --long

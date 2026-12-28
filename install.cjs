@@ -27,7 +27,7 @@ function install() {
   for (const name of selected) {
     const dest = path.join(skills, name)
     const entries = name === 'context-guard' ? [...files, 'scripts/guard.cjs', 'scripts/hook.cjs']
-      : name === 'context-checkpoint' ? [...files, 'scripts/state.cjs'] : files
+      : name === 'context-checkpoint' ? [...files, 'scripts/state.cjs'] : [...files, 'scripts/review.cjs']
     const src = path.join(__dirname, 'skills', name)
     const exists = fs.lstatSync(dest, { throwIfNoEntry: false })
     if (exists && !exists.isDirectory()) throw Error('Conflict: ' + dest)

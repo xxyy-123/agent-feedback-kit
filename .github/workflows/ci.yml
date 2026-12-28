@@ -23,6 +23,17 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: node test.cjs
+      - run: node tests/cli.cjs
+      - run: node tests/automation.cjs
+      - run: node eval/matrix.cjs --test
+      - run: node eval/report-matrix.cjs
+      - run: node eval/chart.cjs
+      - run: node tests/properties/check.cjs
+      - run: node tests/properties/mutations.cjs
+      - run: node --test tests/regression/review.test.cjs
+      - run: node tests/regression/demo.cjs
+      - run: node eval/recurrence.cjs --self-test
+      - run: node eval/replay.cjs
       - run: npm --prefix adapters/dsh test
       - run: npm --prefix adapters/antigravity test
       - run: node demo.cjs

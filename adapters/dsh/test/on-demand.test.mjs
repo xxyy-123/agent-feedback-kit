@@ -329,7 +329,7 @@ test('auto-start keeps earlier prompts until a later turn does enough work', asy
   }
 })
 
-test('a one-call prompt does not create a record from a later turn, including a plugin-driven step', async () => {
+test('a standalone FAQ stays quiet across tool steps, and a mixed instruction can start a task', async () => {
   const { root, dshHome, project, hooks } = setupProject()
   try {
     const hook = makeHook(hooks, 'lifecycle', 'lifecycle')
@@ -347,6 +347,8 @@ test('a one-call prompt does not create a record from a later turn, including a 
       const agent = fakeAgent('one-call-session', project)
       const question = userMessage('u-one', '只回答一个问题：这个函数返回什么？')
       await preStep(step, agent, [question], 1, 1)
+      await preStep(step, agent, [runtimeMessage('r-faq-1', 'lookup')], 2, 1)
+      await preStep(step, agent, [runtimeMessage('r-faq-2', 'lookup')], 3, 1)
       assert.equal(existsSync(recordFile(project, 'one-call-session')), false)
 
       // Even if some unrelated plugin or background wake creates another
@@ -361,6 +363,13 @@ test('a one-call prompt does not create a record from a later turn, including a 
       await stopping({ agent, turn: 2, signal: new AbortController().signal })
       assert.equal(existsSync(recordFile(project, 'one-call-session')), false)
       assert.equal(agent.steered.length, 0)
+
+      const mixed = userMessage('u-mixed', '为什么不用组件库？现在只将 limit 改为 23')
+      await preStep(step, agent, [mixed], 1, 3)
+      await preStep(step, agent, [runtimeMessage('m1', 'working')], 2, 3)
+      await preStep(step, agent, [runtimeMessage('m2', 'working')], 3, 3)
+      const saved = JSON.parse(readFileSync(recordFile(project, 'one-call-session'), 'utf8'))
+      assert.equal(saved.requirements[0].text, '为什么不用组件库？现在只将 limit 改为 23')
       harness.handlers.get('dispose')[0]()
     })
   } finally {
@@ -1060,4 +1069,26 @@ test('auto-start keeps a visible placeholder for non-text prompt blocks', async 
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+test('mixed delivery batch drops only stale Guard messages without mutating the original decision', async () => {
+  const { root, dshHome, project } = setupProject()
+  try {
+    writeFileSync(join(dshHome, 'agent-feedback-kit.json'), '{"autoStart":false}')
+    await withDshHome(dshHome, async () => {
+      const harness = makeContext()
+      apply(harness.ctx)
+      const agent = fakeAgent('idle-large', project)
+      const step = harness.handlers.get('agent/pre-step')[0]
+      const messages = Array.from({ length: 4096 }, (_, i) => runtimeMessage(String(i), 'work'))
+      const same = await preStep(step, agent, messages, 1)
+      assert.equal(same.messages, messages)
+      const stale = { source: { kind: 'agent-feedback-kit', form: 'hook', recordRevision: 'obsolete', event: 'Stop' } }
+      const batch = Object.freeze([...messages.slice(0, 50), stale, stale, ...messages.slice(50), stale])
+      const result = await preStep(step, agent, batch, 2)
+      assert.deepEqual(result.messages, messages)
+      assert.equal(batch.length, messages.length + 3)
+      harness.handlers.get('dispose')[0]()
+    })
+  } finally { rmSync(root, { recursive: true, force: true }) }
 })

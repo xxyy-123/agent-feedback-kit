@@ -33,6 +33,10 @@ test('installPlugin installs native plugin bundle with relative paths and no har
     assert.equal(existsSync(join(installed.pluginDir, 'skills', 'context-checkpoint', 'scripts', 'state.cjs')), true)
     assert.equal(existsSync(join(installed.pluginDir, 'skills', 'failure-review', 'SKILL.md')), true)
 
+    assert.ok(existsSync(join(installed.pluginDir, 'skills/failure-review/scripts/review.cjs')))
+    const runtime = readFileSync(join(installed.pluginDir, 'adapter/runtime.mjs'), 'utf8')
+    assert.ok(!runtime.includes('../dsh/'), 'installed runtime must not reference sibling adapters')
+
     const hooksJson = readFileSync(join(installed.pluginDir, 'hooks.json'), 'utf8')
     const hooks = JSON.parse(hooksJson)
     assert.equal(hooks['agent-feedback-kit'].SessionStart[0].command, 'node ./adapter/hook-runner.mjs')
@@ -95,7 +99,7 @@ test('project install, hook, setup and purge stay isolated from global settings'
     const command = JSON.parse(readFileSync(join(pluginDir, 'hooks.json')))['agent-feedback-kit'].PreInvocation[0].command
     const invoke = () => {
       const result = spawnSync(process.execPath, command.split(' ').slice(1), {
-        cwd: pluginDir, env: ctx.env, encoding: 'utf8',
+        cwd: pluginDir, env: { ...ctx.env, ANTIGRAVITY_AFK_CONFIG: globalFile }, encoding: 'utf8',
         input: JSON.stringify({ conversationId: 'local', hookEventName: 'PreInvocation', invocationNum: 0, cwd: ctx.project }),
       })
       assert.equal(result.status, 0, result.stderr)
@@ -127,20 +131,12 @@ test('changing cadence and toggling hooks never reauthorize a removed script', (
   } finally { ctx.cleanup() }
 })
 
-test('installed hook runs through a directory alias', (t) => {
+test('installed hook runs through a directory alias', () => {
   const ctx = makeTempEnv()
   try {
     const { pluginDir } = installPlugin({ env: ctx.env })
     const alias = join(ctx.root, 'plugin alias')
-    try {
-      symlinkSync(pluginDir, alias, process.platform === 'win32' ? 'junction' : 'dir')
-    } catch (error) {
-      if (process.platform === 'win32' && error?.code === 'EPERM') {
-        t.skip('Windows environment does not permit junction/symlink creation')
-        return
-      }
-      throw error
-    }
+    symlinkSync(pluginDir, alias, process.platform === 'win32' ? 'junction' : 'dir')
     const result = spawnSync(process.execPath, [join(alias, 'adapter', 'hook-runner.mjs')], {
       env: ctx.env, encoding: 'utf8',
       input: JSON.stringify({ conversationId: 'alias', hookEventName: 'PreInvocation', invocationNum: 0, cwd: ctx.project }),

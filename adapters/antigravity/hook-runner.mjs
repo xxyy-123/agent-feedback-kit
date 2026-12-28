@@ -90,9 +90,15 @@ function loadState(stateFile, sessionId) {
 function saveState(stateFile, state) {
   let tempFile
   try {
-    mkdirSync(dirname(stateFile), { recursive: true })
     tempFile = `${stateFile}.${process.pid}.${Date.now()}.tmp`
-    writeFileSync(tempFile, `${JSON.stringify(state, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
+    const data = JSON.stringify(state)
+    try {
+      writeFileSync(tempFile, data, { mode: 0o600 })
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+      mkdirSync(dirname(stateFile), { recursive: true })
+      writeFileSync(tempFile, data, { mode: 0o600 })
+    }
     renameSync(tempFile, stateFile)
   } catch {
     if (tempFile) {
@@ -179,6 +185,10 @@ export async function handleAntigravityHook(payload, { env = process.env, home }
       return {}
     }
 
+    // No configured script can receive this event. Avoid creating or latching
+    // session state before the user grants permission.
+    if (!settings.authorizedScripts.length) return {}
+
     const cwd = resolveCwd(payload)
     const stateFile = resolveStateFile(payload, settings, env)
     const state = loadState(stateFile, sessionId)
@@ -259,7 +269,8 @@ export async function handleAntigravityHook(payload, { env = process.env, home }
 
       // Subsequent model calls within a turn: periodic lightweight fallback check.
       if (settings.periodicCheckSteps <= 0) {
-        if (state.modelSteps !== 0) {
+        if (state.modelSteps !== 0 || state.lastPeriodicKey !== null) {
+          state.lastPeriodicKey = null
           state.modelSteps = 0
           saveState(stateFile, state)
         }
@@ -384,7 +395,7 @@ async function main() {
     const raw = stripBom(readFileSync(0, 'utf8')).trim()
     const payload = raw ? JSON.parse(raw) : {}
     const env = process.argv.includes('--project')
-      ? { ...process.env, ANTIGRAVITY_HOME: resolve(dirname(fileURLToPath(import.meta.url)), '../../..') }
+      ? { ...process.env, ANTIGRAVITY_AFK_CONFIG: '', ANTIGRAVITY_HOME: resolve(dirname(fileURLToPath(import.meta.url)), '../../..') }
       : process.env
     const response = await handleAntigravityHook(payload, { env })
     process.stdout.write(`${JSON.stringify(response)}\n`)

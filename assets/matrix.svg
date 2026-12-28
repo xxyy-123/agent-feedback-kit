@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 444" role="img" aria-labelledby="title desc">
+<title id="title">四组配置迁移任务实测</title><desc id="desc">共 120 次独立 DSH 会话。首轮记录与预期不一致 20 次。</desc>
+<rect width="960" height="444" rx="16" fill="#f4f8fa"/>
+<g font-family="system-ui, sans-serif" fill="#152c46" font-size="18">
+<text x="36" y="50" font-size="27" font-weight="700">120 次 DSH 会话 · 配置迁移</text>
+<text x="36" y="103" fill="#415b73">实验条件</text><text x="305" y="103" fill="#415b73">首答通过</text>
+<text x="460" y="103" fill="#415b73">平均每会话 step_end tokens</text>
+<g transform="translate(0 155)"><text x="36">A　原生</text><text x="305">30 / 30</text>
+<rect x="460" y="-17" width="313" height="20" rx="5" fill="#7596bd"/><text x="920" text-anchor="end">14,557</text></g>
+<g transform="translate(0 215)"><text x="36">B　AGENTS.md</text><text x="305">30 / 30</text>
+<rect x="460" y="-17" width="319" height="20" rx="5" fill="#7596bd"/><text x="920" text-anchor="end">14,842</text></g>
+<g transform="translate(0 275)"><text x="36">C　Guard</text><text x="305">30 / 30</text>
+<rect x="460" y="-17" width="368" height="20" rx="5" fill="#09786b"/><text x="920" text-anchor="end">17,115</text></g>
+<g transform="translate(0 335)"><text x="36">D　Guard + 回归检查</text><text x="305">30 / 30</text>
+<rect x="460" y="-17" width="370" height="20" rx="5" fill="#09786b"/><text x="920" text-anchor="end">17,218</text></g>
+<path d="M36 365H920" stroke="#c9d7de"/>
+<text x="36" y="410" font-size="17">Guard 两组首轮提取完全匹配 40/60　·　确认发生压缩 24/120　·　不代表真实项目返工率</text>
+</g></svg>
