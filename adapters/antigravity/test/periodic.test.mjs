@@ -110,3 +110,29 @@ test('custom periodicCheckSteps works, turn-start resets counter, and 0 disables
     ctx.cleanup()
   }
 })
+
+test('periodic checks count events, including nonconsecutive indices, without counting immediate duplicates', async () => {
+  const ctx = makeTempEnv()
+  try {
+    const base = {
+      hookEventName: 'PreInvocation', conversationId: 'events', cwd: ctx.project,
+      artifactDirectoryPath: ctx.artifacts,
+    }
+    const invoke = (invocationNum, initialNumSteps) => handleAntigravityHook({
+      ...base, invocationNum, initialNumSteps,
+    }, { env: ctx.env, home: ctx.root })
+    const config = { periodicCheckSteps: 3, authorizedScripts: [makeRecorderScript(ctx)] }
+    writeAdapterConfig(ctx.antigravityHome, { authorizedScripts: [] })
+    assert.deepEqual(await invoke(0, 0), {})
+    writeAdapterConfig(ctx.antigravityHome, config)
+    assert.ok((await invoke(0, 0)).injectSteps)
+    assert.deepEqual(await invoke(3, 5), {})
+    assert.deepEqual(await invoke(3, 5), {})
+    assert.deepEqual(await invoke(7, 13), {})
+    assert.ok((await invoke(1, 14)).injectSteps)
+    assert.deepEqual(await invoke(1, 14), {})
+    assert.deepEqual(await invoke(8), {})
+    assert.deepEqual(await invoke(11), {})
+    assert.ok((await invoke(25)).injectSteps)
+  } finally { ctx.cleanup() }
+})

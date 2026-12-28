@@ -1,0 +1,8 @@
+[
+  [["add","A","no database changes"],["verify","A","schema diff clean"],["add","B","Vue"],["replace","B","C","React"]],
+  [["add","A","one"],["add","B","two"],["replace","A","B","collision"]],
+  [["add","A","one"],["revoke","A","withdrawn"],["add","A","must reject"]],
+  [["add","A","one"],["hold","discussion"],["resume"]],
+  [["add","A","one"],["add","B","two"],["hold","discussion"],["verify","A","tested"]],
+  [["add","A","one"],["verify","A","tested"],["reopen","A","code changed"]]
+]

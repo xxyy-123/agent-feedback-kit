@@ -65,6 +65,12 @@ function aborted(signal) {
  * DSH lifecycle events to explicitly authorized scripts and injects their text.
  */
 export function apply(ctx) {
+  return applyWithSettings(ctx, resolveSettings)
+}
+
+// Allow isolated host tests to use a dedicated configuration without changing
+// the user's DSH_HOME (which also controls provider and session settings).
+export function applyWithSettings(ctx, resolveSettings) {
   const states = new Map()
   const compactions = new Map()
   let disposed = false
@@ -167,8 +173,8 @@ export function apply(ctx) {
     const path = guardRecordPath(agent)
     if (!path) return null
     try {
-      const stat = statSync(path, { bigint: true })
-      if (!stat.isFile()) return null
+      const stat = statSync(path, { bigint: true, throwIfNoEntry: false })
+      if (!stat?.isFile()) return null
       const identity = [
         stat.dev,
         stat.ino,
@@ -267,13 +273,15 @@ export function apply(ctx) {
   function keepCurrentDeliveries(state, decision, revision = activationRevision(state.agent, resolveSettings())) {
     const incoming = Array.isArray(decision.messages) ? decision.messages : []
     let discardedStop = false
-    const kept = incoming.filter((message) => (
-      !isAdapterHookMessage(message) || hasCurrentRevision(message, revision)
-    ))
-    for (const message of incoming) {
-      if (!kept.includes(message) && isAdapterHookMessage(message) && message.source.event === 'Stop') {
-        discardedStop = true
-      }
+    // Classify each claimed message once, retaining the original array until
+    // there is a stale delivery. A membership scan per message costs O(n²).
+    let kept
+    for (let i = 0; i < incoming.length; i++) {
+      const message = incoming[i]
+      if (isAdapterHookMessage(message) && !hasCurrentRevision(message, revision)) {
+        kept ??= incoming.slice(0, i)
+        if (message.source.event === 'Stop') discardedStop = true
+      } else if (kept) kept.push(message)
     }
 
     for (const queue of [state.agent?.inbox?.nextStep, state.agent?.inbox?.nextTurn]) {
@@ -294,7 +302,7 @@ export function apply(ctx) {
     // A Stop continuation that was retracted before delivery must not consume
     // the one-continuation latch of the new record epoch for the same turn.
     if (discardedStop) state.stopTurn = null
-    if (kept.length === incoming.length) return decision
+    if (!kept) return decision
     return { ...decision, messages: kept }
   }
 
@@ -462,16 +470,21 @@ export function apply(ctx) {
         state.modelSteps = 0
         state.stopTurn = null
         discardCompactionState(state)
-        if (settings.enabled && settings.autoStart && hasAuthorizedScript(settings) && guardRecordPath(agent) !== null) {
+        if ((userMessages.length || state.autoStartTurn !== null) && settings.enabled && settings.autoStart && guardRecordPath(agent) !== null && hasAuthorizedScript(settings)) {
           if (userMessages.length) {
             const prompts = userMessages
               .map((message) => extractPromptText(message))
               .filter((text) => typeof text === 'string' && text.trim())
-            for (const text of prompts) {
-              state.autoStartMessages.push({ turn: payload.turn, text })
-            }
             clearAutoStartWindow(state)
-            if (prompts.length) state.autoStartTurn = payload.turn
+            // Keep follow-up context for later work, but standalone FAQ turns
+            // must not activate tracking just because a lookup took two steps.
+            const faq = prompts.length === 1 && prompts[0].length < 100 &&
+              /^(?:只回答一个问题|为什么|什么是|怎么理解|why\b|what is\b)/i.test(prompts[0].trim()) &&
+              !/[，,。;；\n]|[?？]\s*\S|请实现|请修改|帮我/.test(prompts[0])
+            if (!faq || state.autoStartMessages.length) {
+              for (const text of prompts) state.autoStartMessages.push({ turn: payload.turn, text })
+            }
+            if (prompts.length && !faq) state.autoStartTurn = payload.turn
           } else if (state.autoStartTurn !== null) {
             if (state.autoStartTurn !== payload.turn) {
               clearAutoStartWindow(state)
@@ -499,13 +512,13 @@ export function apply(ctx) {
                   })
                   clearAutoStartWindow(state)
                 }
+                revision = activationRevision(agent, settings)
                 // One attempt per user prompt. A failed write does not spin on
                 // later model steps; a later real prompt may try again.
               }
             }
           }
         }
-        revision = activationRevision(agent, settings)
         if (revision === null) return decision
       } else if (state.autoStartMessages.length || state.autoStartTurn !== null) {
         clearAutoStart(state)
@@ -517,10 +530,13 @@ export function apply(ctx) {
       // every prompt. A real Context Guard record is the opt-in boundary.
       // Automatic compaction can finish inside next(); consume its combined
       // PreCompact guidance and restoration before the next model call.
-      const compactedAdditions = await claimCompactionDeliveries(state, revision)
-      additions.push(...compactedAdditions)
-      if (aborted(payload.signal)) return decision
-      if (!currentRevision(agent, revision)) return keepCurrentDeliveries(state, decision)
+      // Synchronous quiet steps have no delivery or child to await. Revalidate
+      // after every actual async boundary, including compaction restoration.
+      if (state.pendingCompactions.length) {
+        additions.push(...await claimCompactionDeliveries(state, revision))
+        if (aborted(payload.signal)) return decision
+        if (!currentRevision(agent, revision)) return keepCurrentDeliveries(state, decision)
+      }
 
       // Periodic requirement checking is a fallback for hosts/compression
       // engines that never expose native compaction events. Count only model
@@ -530,7 +546,7 @@ export function apply(ctx) {
       // same call; both reset the interval.
       let periodicDue = false
       let periodicCounter = 0
-      if (userMessages.length || compactedAdditions.length || activationPrompt !== null) {
+      if (userMessages.length || additions.length || activationPrompt !== null) {
         state.modelSteps = 0
       } else if (settings.periodicCheckSteps > 0) {
         state.modelSteps += 1
@@ -543,68 +559,27 @@ export function apply(ctx) {
         state.modelSteps = 0
       }
 
-      // Only admitted client prompts reach this array, and the inbox claims
-      // each one once. Injected hook/runtime and synthetic user-role messages
-      // are deliberately ignored.
-      for (const message of userMessages) {
-        const input = {
-          ...baseInput(agent, 'UserPromptSubmit'),
-          prompt: extractPromptText(message),
-        }
+      // The three modes are mutually exclusive. Preserve all admitted prompts
+      // in order, and never substitute a synthetic prompt for a real one.
+      const phase = periodicDue ? 'periodic' : activationPrompt !== null ? 'auto-start' : null
+      if (!phase && !userMessages.length && !additions.length) return decision
+      const prompts = phase ? [activationPrompt ?? ''] : userMessages.map(extractPromptText)
+      for (const prompt of prompts) {
+        if (aborted(payload.signal)) return decision
+        const input = { ...baseInput(agent, 'UserPromptSubmit'), prompt }
+        if (periodicDue) input.periodic = true
         const result = await executeHooks('UserPromptSubmit', input, settings)
-        recordHookRun('UserPromptSubmit', result)
+        recordHookRun('UserPromptSubmit', result, periodicDue
+          ? { phase, everyModelSteps: settings.periodicCheckSteps, modelSteps: periodicCounter }
+          : phase ? { phase } : {})
         if (aborted(payload.signal)) return decision
         if (!currentRevision(agent, revision)) return keepCurrentDeliveries(state, decision)
         if (result.texts.length) {
+          const texts = phase === 'auto-start' ? [...result.texts, AUTO_START_GUIDANCE] : result.texts
           additions.push({
             eventName: 'UserPromptSubmit',
-            text: result.texts.join('\n\n'),
-            meta: { recordRevision: revision },
-          })
-        }
-      }
-
-      if (activationPrompt !== null && !aborted(payload.signal)) {
-        const input = {
-          ...baseInput(agent, 'UserPromptSubmit'),
-          prompt: activationPrompt,
-        }
-        const result = await executeHooks('UserPromptSubmit', input, settings)
-        recordHookRun('UserPromptSubmit', result, { phase: 'auto-start' })
-        if (aborted(payload.signal)) return decision
-        if (!currentRevision(agent, revision)) return keepCurrentDeliveries(state, decision)
-        if (result.texts.length) {
-          additions.push({
-            eventName: 'UserPromptSubmit',
-            text: [...result.texts, AUTO_START_GUIDANCE].join('\n\n'),
-            meta: { phase: 'auto-start', recordRevision: revision },
-          })
-        }
-      }
-
-      if (periodicDue && !aborted(payload.signal)) {
-        // UserPromptSubmit is Context Guard's requirement-review event. The
-        // prompt is deliberately empty: this is a periodic check, not a
-        // fabrication of user input. The script decides what is active, so a
-        // revoked requirement is never recreated or injected by this adapter.
-        const input = {
-          ...baseInput(agent, 'UserPromptSubmit'),
-          prompt: '',
-          periodic: true,
-        }
-        const result = await executeHooks('UserPromptSubmit', input, settings)
-        recordHookRun('UserPromptSubmit', result, {
-          phase: 'periodic',
-          everyModelSteps: settings.periodicCheckSteps,
-          modelSteps: periodicCounter,
-        })
-        if (aborted(payload.signal)) return decision
-        if (!currentRevision(agent, revision)) return keepCurrentDeliveries(state, decision)
-        if (result.texts.length) {
-          additions.push({
-            eventName: 'UserPromptSubmit',
-            text: result.texts.join('\n\n'),
-            meta: { phase: 'periodic', recordRevision: revision },
+            text: texts.join('\n\n'),
+            meta: phase ? { phase, recordRevision: revision } : { recordRevision: revision },
           })
         }
       }

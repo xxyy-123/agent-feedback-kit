@@ -1,6 +1,6 @@
 import { rm } from 'node:fs/promises'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
@@ -251,21 +251,28 @@ test('broken authorized scripts are isolated and never reject the lifecycle even
       makeHook(dir, 'bad-hook', 'bad'),
       makeHook(dir, 'fail-hook', 'fail'),
       makeHook(dir, 'large-hook', 'large'),
-      makeHook(dir, 'slow-hook', 'slow'),
     ]
     const result = await executeHooks('UserPromptSubmit', {
       session_id: 's', cwd: dir, hook_event_name: 'UserPromptSubmit', prompt: 'hello',
-    }, settingsFor(hooks, { defaultTimeoutSec: 0.4, maxOutputBytes: 512 }))
+    }, settingsFor(hooks, { maxOutputBytes: 512 }))
     assert.equal(result.status, 'ok')
-    assert.equal(result.ran, 4)
+    assert.equal(result.ran, 3)
     assert.deepEqual(result.texts, [])
     assert.match(result.diagnostics[0].error, /invalid hook output JSON/)
     assert.match(result.diagnostics[1].error, /exited with code 3/)
     assert.match(result.diagnostics[2].error, /stdout exceeded maxOutputBytes/)
     assert.equal(result.diagnostics[2].stdoutTruncated, true)
-    assert.match(result.diagnostics[3].error, /timed out after 0.4s/)
-    assert.equal(result.diagnostics[3].timedOut, true)
-    assert.ok(result.diagnostics[3].durationMs < 8000)
+    // Keep the short timeout exclusive to the intentional stall. Process
+    // startup under parallel CI can otherwise mask the other diagnostics.
+    const stall = await executeHooks('UserPromptSubmit', {
+      session_id: 's', cwd: dir, hook_event_name: 'UserPromptSubmit', prompt: 'hello',
+    }, settingsFor([makeHook(dir, 'slow-hook', 'slow')], { defaultTimeoutSec: 0.4 }))
+    assert.equal(stall.status, 'ok')
+    assert.equal(stall.ran, 1)
+    assert.deepEqual(stall.texts, [])
+    assert.match(stall.diagnostics[0].error, /timed out after 0.4s/)
+    assert.equal(stall.diagnostics[0].timedOut, true)
+    assert.ok(stall.diagnostics[0].durationMs < 8000)
   })
 })
 
@@ -333,5 +340,41 @@ test('runAuthorizedScript reports a missing or failing script without throwing',
     assert.ok(missing.error)
     assert.equal(missing.timedOut, false)
     assert.equal(missing.exitCode, 1)
+  })
+})
+
+test('UTF-8 across process output chunks survives and malformed output stays out of diagnostics', async () => {
+  await withTemp(async (dir) => {
+    const script = join(dir, 'output.cjs')
+    writeFileSync(script, `
+      const data = Buffer.from(JSON.stringify({ systemMessage: '保留原始要求' }))
+      const split = data.indexOf(Buffer.from('保')) + 1
+      process.stdout.write(data.subarray(0, split))
+      setTimeout(() => process.stdout.write(data.subarray(split)), 40)
+    `)
+    const res = await executeHooks('SessionStart', { cwd: dir }, settingsFor([script]))
+    assert.deepEqual(res.texts, ['保留原始要求'])
+    writeFileSync(script, 'console.log("PRIVATE-TEXT")')
+    const invalid = await executeHooks('SessionStart', { cwd: dir }, settingsFor([script]))
+    assert.match(invalid.diagnostics[0].error, /invalid hook output JSON/)
+    assert.ok(!JSON.stringify(invalid.diagnostics).includes('PRIVATE-TEXT'))
+  })
+})
+
+test('DSH files manifest is self-contained without the sibling Antigravity adapter', async () => {
+  await withTemp(async (dir) => {
+    const root = join(here, '..')
+    const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+    for (const name of ['package.json', ...manifest.files]) {
+      const target = join(dir, name)
+      mkdirSync(dirname(target), { recursive: true })
+      copyFileSync(join(root, name), target)
+    }
+    const plugin = await import(pathToFileURL(join(dir, manifest.main)))
+    assert.equal(typeof plugin.apply, 'function')
+    const { resolveSettings, executeHooks } = await import(pathToFileURL(join(dir, 'bridge.js')))
+    const settings = resolveSettings({ env: { DSH_HOME: dir }, home: dir })
+    assert.equal((await executeHooks('SessionStart', {}, settings)).status, 'unconfigured')
+    assert.equal((await executeHooks('PreCompact', {}, settings)).status, 'unconfigured')
   })
 })

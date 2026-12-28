@@ -34,7 +34,7 @@ hooks.json, adapter runtime, and the 3 portable skills) and configures
 const SKILL_FILES = [
   ['context-guard', ['SKILL.md', 'agents/openai.yaml', 'scripts/guard.cjs', 'scripts/hook.cjs']],
   ['context-checkpoint', ['SKILL.md', 'agents/openai.yaml', 'scripts/state.cjs']],
-  ['failure-review', ['SKILL.md', 'agents/openai.yaml']],
+  ['failure-review', ['SKILL.md', 'agents/openai.yaml', 'scripts/review.cjs']],
 ]
 
 export function buildPluginManifest() {
@@ -87,6 +87,7 @@ function collectFiles(pluginDir, project) {
   addText('plugin.json', `${JSON.stringify(buildPluginManifest(), null, 2)}\n`)
   addText('hooks.json', `${JSON.stringify(buildHooksConfig(project), null, 2)}\n`)
   addCopy('README.md', join(adapterRoot, 'README.md'))
+  addCopy(join('adapter', 'runtime.mjs'), join(repoRoot, 'adapters', 'dsh', 'runtime.mjs'))
   addCopy(join('adapter', 'bridge.mjs'), join(adapterRoot, 'bridge.mjs'))
   addCopy(join('adapter', 'hook-runner.mjs'), join(adapterRoot, 'hook-runner.mjs'))
 

@@ -10,6 +10,7 @@
     "./package.json": "./package.json"
   },
   "files": [
+    "runtime.mjs",
     "bridge.mjs",
     "hook-runner.mjs",
     "bin/install.mjs",

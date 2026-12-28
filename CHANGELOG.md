@@ -1,6 +1,18 @@
 # 变更记录
 
-## 未发布
+## 1.0.0
+
+- [120 次 DSH 配置迁移会话](eval/MATRIX.md) 分别记录模型提取和首答，新增 coverage 复查保留字段。
+
+- 新增[统一安装入口](docs/cli.md)。支持预览、状态、恢复诊断与按安装收据卸载。
+- 复杂请求可选择自动建空档，混合追问与变更分开提示。回归收据或关联文件变化会让绑定的验收项重新待验。
+- 复盘工具新增 plan，为一次性任务、已有检查和长期规则选择不同处理方式。
+
+- 新增 [防复发证据核验](docs/failure-review.md)、[状态机验证](docs/invariants.md) 和 [DSH 小样本实测](eval/PILOT.md)。
+- 两个宿主共享脚本执行与输出解析，修复分块中文损坏。减少已续行 Stop 的状态读取和 DSH 批量消息的重复查找。
+- 补齐 Antigravity 安装说明、hold/resume 和项目安装文件。
+
+### 已有宿主能力
 
 - 新增 [Antigravity 插件](adapters/antigravity/README.md)，支持每轮核对、周期提醒和结束前检查，按项目隔离授权配置。
 - Context Guard 新增 `hold <reason>` 与 `resume` 操作：在方案讨论或暂不交付阶段暂停 Stop 催促，并在执行 `verify` 或 `resume` 时自动恢复（仅在使用 `hold` 时写入可选 `hold` 字段，完全兼容旧版 `intent.json`）；补充防未来时态证据与小任务降开销指引，修复 Windows 非特权环境下 Antigravity 适配器目录链接测试的 `EPERM` 误报。

@@ -2,7 +2,9 @@
 
 # Agent Feedback Kit
 
-**第一轮说好的“不要改数据库”，上下文一压缩，AI 还记得吗？**
+**让 AI 记住仍然有效的要求，让代码和测试记住曾经犯过的错误。**
+
+[一分钟安装](docs/cli.md) · [审查与回归清单](docs/regression-map.md) · [复现真实失败](eval/PILOT.md) · [防复发教程](docs/failure-review.md) · [状态机验证](docs/invariants.md)
 
 *Portable agent skills for requirement tracking, verifiable task handoffs, and regression prevention.*
 
@@ -26,15 +28,23 @@
 
 **Agent Feedback Kit** is a zero-runtime-dependency (Node.js 20+) toolkit of three portable agent skills plus deterministic local verification scripts:
 
-- **`context-guard`** (`guard.cjs` + `hook.cjs`): tracks explicit requirements across long or compacted sessions in an append-only event-sourced `intent.json` ledger, distinguishes follow-up questions from explicit rule changes, and audits missing verification evidence before handoff.
+- **`context-guard`** (`guard.cjs` + `hook.cjs`): tracks explicit requirements across long or compacted sessions in an append-only event-sourced `intent.json` ledger, leaves interpretation of questions and changes to the model, and audits missing verification evidence before handoff.
 - **`context-checkpoint`** (`state.cjs`): saves structured cross-session snapshots (`STATE.json`) including goals, constraints, decisions, rejected approaches, risks, next steps, and evidence-gated completion checks (`init` / `check` / `finish`).
 - **`failure-review`**: guides root-cause regression debugging by reproducing with a minimal failing case first, applying a minimal fix, and shifting prevention left into types, lint, tests, or existing hooks/CI.
 
-Try it offline with no API key or `npm install`: run `node demo-guard.cjs` or `node demo.cjs`. Supports **Codex** (skills + 4 lifecycle hooks), **DeepSeek Harness / DSH** (skills + optional Cordis adapter), and **Claude Code** (`failure-review` & `context-checkpoint`).
+Try it offline with no API key or `npm install`: run `node demo-guard.cjs` or `node demo.cjs`. Supports **Codex** (skills + 4 lifecycle hooks), **DeepSeek Harness / DSH** (skills + optional Cordis adapter), **Antigravity** (native plugin), and **Claude Code** (`failure-review` & `context-checkpoint`).
 
 </details>
 
 ---
+
+## 实测结果
+
+![四组首次交付及 Token 消耗](assets/matrix.svg)
+
+[120 次真实 DSH 配置迁移会话](eval/MATRIX.md) · [脱敏明细](eval/matrix-results.json) · [一次错误如何被拦截](eval/PILOT.md)
+
+**最容易忽略的是必须保持不变的字段。** 例如用户要求保留 paid 和 currency、更新 limit，模型有时只记下 limit。新版可用 [coverage](CONTEXT-GUARD.md) 从原始要求另列字段名，查找漏项。字段值是否正确仍需运行项目测试。
 
 ## 为什么需要它
 
@@ -66,7 +76,7 @@ Try it offline with no API key or `npm install`: run `node demo-guard.cjs` or `n
 | --- | --- | --- | --- |
 | **[`context-guard`](skills/context-guard/SKILL.md)**<br /><sub>长任务需求保护</sub> | 跨多轮、易发生需求纠正或上下文压缩的复杂任务 | 把用户明确的目标、限制与后续修改拆条留档；区分追问与改口；压缩恢复时读回有效红线，交付前逐条核验。 | `guard.cjs` + `hook.cjs`<br />→ `work/tasks/guard-<会话>/intent.json` |
 | **[`context-checkpoint`](skills/context-checkpoint/SKILL.md)**<br /><sub>跨阶段检查点与交接</sub> | 跨会话交接、阶段性存档、需要结构化沉淀决策的长任务 | 把目标、约束、关键决策、**已否决方案及理由**、风险、下一步与验收清单落盘，避免新会话重踩旧坑。 | `state.cjs`<br />→ `work/tasks/<任务>/STATE.json` |
-| **[`failure-review`](skills/failure-review/SKILL.md)**<br /><sub>错误复盘与检查左移</sub> | 用户打回实现、发现已交付功能回归或要防止同类缺陷复发 | 先定位最小反例与遗漏层，做最小根因修复，再按最低维护成本把回归检查前移到类型、Lint、单测、集成测试或现有 Hook/CI。 | 纯流程规范 Skill（零额外依赖） |
+| **[`failure-review`](skills/failure-review/SKILL.md)**<br /><sub>错误复盘与检查左移</sub> | 用户打回实现、发现已交付功能回归或要防止同类缺陷复发 | 先定位最小反例与遗漏层，做最小根因修复，再按最低维护成本把回归检查前移到类型、Lint、单测、集成测试或现有 Hook/CI。 | [review.cjs](docs/failure-review.md) 核验修前失败、修后通过和套件覆盖 |
 
 ```mermaid
 flowchart LR
@@ -74,7 +84,7 @@ flowchart LR
   CG -->|"跨会话交接"| CC["context-checkpoint<br/>结构化快照 STATE.json"]
   CG -->|"交付前核验"| AUD["guard.cjs audit /<br/>state.cjs finish<br/>有漏项返回退出码 1"]
   CC --> AUD
-  AUD -->|"打回 / 发现回归"| FR["failure-review<br/>最小反例 + 检查左移"]
+  AUD -->|"打回 / 发现回归"| FR["failure-review<br/>修前失败 → 修后通过 → 套件覆盖"]
   FR -.->|"补测试 / Hook 并更新证据"| AUD
 ```
 
@@ -82,7 +92,7 @@ flowchart LR
 > 例如翻页到第 2 页丢失了付款筛选条件被你打回：① 先在原实现上补一条会失败的最小回归用例，确认不是环境误报；② 做最小根因修复，不靠削弱断言或跳过检查蒙混通过；③ 按最低维护成本把防线左移（优先类型/静态检查 → 单测/集成测试 → 现有 Hook/CI，而不是随手往 `AGENTS.md` 堆文字规矩）。
 
 > **怎么选 `context-guard` 和 `context-checkpoint`？**
-> - **同一条长对话里需求反复微调、怕压缩后忘红线**：优先用 **`context-guard`**（支持 Codex 与 DSH 自动提醒 Hook）。
+> - **同一条长对话里需求反复微调、怕压缩后忘红线**：优先用 **`context-guard`**（支持 Codex、DSH 与 Antigravity 自动提醒）。
 > - **需要跨会话交接、把“已否决方案 / 决策理由 / 风险清单”完整交给下一个人或下一次会话**：用 **`context-checkpoint`**。
 > - **两者可配合 `failure-review`**：一旦交付被打回，复盘修完后顺手更新当前任务的验收证据。
 
@@ -101,6 +111,9 @@ node demo-guard.cjs
 
 # 2. 体验 Context Checkpoint + 首次验收率统计：拦截漏项 → 压缩恢复 → 补证通过
 node demo.cjs
+
+# 3. 回放一次真实错误，检查修复，重新引入错误后旧证据失效
+node eval/replay.cjs
 ```
 
 运行 `node demo-guard.cjs` 会直接看到离线状态流转（脚本预设操作，未调用模型或真实数据库）：
@@ -118,10 +131,25 @@ node demo.cjs
 
 ## 安装与宿主接入
 
+### 一分钟安装
+
+需要 Node.js 20+。下载 [v1.0.0 源码](https://github.com/xxyy-123/agent-feedback-kit/archive/refs/tags/v1.0.0.zip)，在解压后的项目根目录执行。首次安装支持 Codex、DSH、Antigravity，对应参数为 `codex`、`dsh`、`agy`。仅检测到一个宿主时可省略 `--host`。
+
+```sh
+node bin/afk.cjs init --host codex --dry-run
+node bin/afk.cjs init --host codex
+node bin/afk.cjs doctor --host codex
+```
+
+**接下来**　Codex 重启后在 `/hooks` 审阅四条命令。DSH 需在所用 profile 注册输出的 bundle。Antigravity 重启后检查插件权限。已有手动安装会保留，发生冲突请按下方分宿主指南处理。查看[诊断、状态和卸载](docs/cli.md)。
+
+### 宿主兼容性
+
 | 宿主工具 | 可安装的 Skills | 自动生命周期 Hook | 安装方式 |
 | --- | --- | --- | --- |
 | **[Codex](https://developers.openai.com/codex/skills/)** | 全部 3 个（项目安装）/ 仅 `context-guard`（个人 Hook 安装） | 原生支持（`UserPromptSubmit` / `PreCompact` / `SessionStart` / `Stop`） | `node guard-setup.cjs`（个人）或 `node install.cjs codex <项目>` |
 | **DeepSeek Harness (DSH)** | 全部 3 个 | 可选独立 Cordis 适配器（支持原生压缩恢复 + 每 15 步周期兜底） | `node install.cjs dsh <项目>` + [DSH 适配器指南](adapters/dsh/README.md) |
+| **Antigravity** | 全部 3 个 | 每轮首次、周期性核对和 Stop，无原生压缩事件 | [插件安装](adapters/antigravity/README.md) |
 | **[Claude Code](https://code.claude.com/docs/en/skills)** | 2 个（`failure-review` / `context-checkpoint`） | —（按需手动调用 Skill） | `node install.cjs claude <项目>` |
 | **通用聊天客户端** | 手动粘贴 `SKILL.md` 正文与脱敏任务摘要 | — | 无需安装脚本 |
 
@@ -179,13 +207,17 @@ node install.cjs claude ../my-project
 
 ---
 
+### 4. Antigravity 原生插件
+
+从可信仓库根目录运行 `node adapters/antigravity/bin/install.mjs --dry-run`，核对后去掉预览参数。仅在项目安装时加 `--project ../my-project`，后续管理也要带上同一参数。[配置与卸载](adapters/antigravity/README.md)。
+
 ## 工程设计
 
-核心脚本保持极简（`guard.cjs` 131 行、`hook.cjs` 40 行、`state.cjs` 32 行，无第三方运行时依赖），重点放在一致性、原子写入和失败放行：
+运行时无需第三方依赖。需求记录按操作追加事件，读取时校验一致性。
 
-1. **只追加事件溯源 + 每次读取重放防篡改**
-   - `guard.cjs` 提供 7 种写操作（`init / add / replace / revoke / verify / reopen / progress`）和 2 种只读查询（`restore / audit`）；所有写操作都不直接覆写历史，而是将事件追加进 `history[]`。
-   - 每次 `load()` 都会从零重放整条 `history[]`，并用 `node:util` 的 `isDeepStrictEqual` 比对重放状态与磁盘 JSON；一旦被手工改坏或绕过事件历史篡改，立刻报错并以**退出码 `2`** 拦截。
+1. **事件重放与一致性检查**
+   - `guard.cjs` 提供 9 种写操作（`init / add / replace / revoke / verify / reopen / progress / hold / resume`）和 2 种只读查询（`restore / audit`）；所有写操作都不直接覆写历史，而是将事件追加进 `history[]`。
+   - 每次 `load()` 都会从零重放整条 `history[]`，并用 `node:util` 的 `isDeepStrictEqual` 比对重放状态与磁盘 JSON；不一致时 CLI 退出码为 `2`。同时改写历史和当前状态可能通过校验，记录不能作为可信授权。
 2. **跨平台无依赖原子落盘锁**
    - 写盘前用操作系统原子 `mkdirSync(lock, { mode: 0o700 })` 抢锁，在锁目录内以 `flag: 'wx'` + `mode: 0o600` 写入临时文件，再通过 `renameSync` 原子切换，确保中途中断不会写坏上一版有效文件。
    - GitHub Actions 在 **Ubuntu / Windows / macOS × Node 20 / 24** 共 6 组矩阵上持续验证。
@@ -217,6 +249,8 @@ node skills/context-guard/scripts/guard.cjs revoke <FILE> <id> <reason>
 node skills/context-guard/scripts/guard.cjs verify <FILE> <id> <evidence>
 node skills/context-guard/scripts/guard.cjs reopen <FILE> <id> <reason>
 node skills/context-guard/scripts/guard.cjs progress <FILE> <text> <next>
+node skills/context-guard/scripts/guard.cjs hold <FILE> <reason>
+node skills/context-guard/scripts/guard.cjs resume <FILE>
 node skills/context-guard/scripts/guard.cjs restore <FILE>
 node skills/context-guard/scripts/guard.cjs audit <FILE>
 ```
@@ -242,7 +276,14 @@ node feedback.cjs stats work/demo
 
 ```sh
 node test.cjs
+node tests/properties/check.cjs
+node tests/properties/mutations.cjs
+node --test tests/regression/review.test.cjs
+node tests/regression/demo.cjs
+node eval/recurrence.cjs --self-test
+node eval/replay.cjs
 npm --prefix adapters/dsh test
+npm --prefix adapters/antigravity test
 node demo.cjs
 node scripts/docs.cjs
 node test-guard.cjs --long
@@ -258,11 +299,15 @@ node eval/summary.cjs
 
 ## 验证与边界
 
+[真实错误的离线回放](eval/PILOT.md) · [性能对照](eval/PERFORMANCE.md) · [不变量与反例](docs/invariants.md)
+
+普通任务不必强制建档。需要修复回归时，优先消除非法状态，再选择类型、Lint 或现有测试。Node 原生测试可用 [review.cjs](docs/failure-review.md) 记录修前失败、修后通过及套件覆盖。其他工具链保留项目原有命令和人工复核。
+
 脚本只兜底记录一致性与格式校验，以下边界需要明确：
 
-- **语义判断由模型完成，确定性由脚本兜底**：真实对话里“这句话是追问还是改口”依赖模型判断，脚本负责按指令无歧义地记录、防篡改与提醒。
-- **离线测试 ≠ 真实模型收益**：`node test-guard.cjs --long` 验证的是 100 次独立进程更新重载不丢数据，`eval/summary.cjs` 验证的是特定噪声下的字符串可见性；真实长对话的遗漏率、返工次数与额外开销，可使用本仓库自带的 10 组受控任务与评分脚本进行[对照评测](eval/README.md)（当前仓库不含真实模型实测结果）。
-- **只存提取后的要求，不保存整段聊天**：漏记的要求不会凭空恢复，重要红线建议让助手随时列出核对；`audit` / `finish` 只检查证据是否填写，实际正确性仍需靠测试输出、代码差异或人工复核。
+- **语义判断由模型完成，确定性由脚本兜底**：真实对话里“这句话是追问还是改口”依赖模型判断，脚本负责按指令无歧义地记录、检查一致性并提醒。
+- **离线测试 ≠ 真实模型收益**：`node test-guard.cjs --long` 验证的是 100 次独立进程更新重载不丢数据，`eval/summary.cjs` 验证的是特定噪声下的字符串可见性；真实长对话的遗漏率、返工次数与额外开销，可使用本仓库自带的 10 组受控任务与评分脚本进行[对照评测](eval/README.md)。已有 [Antigravity 12 组未压缩对照](eval/RESULTS.md) 和 [DSH 真实压缩与四组试验](eval/PILOT.md)，尚未证实打回率下降。
+- **关注本地记录范围**：DSH 自动建档可能保存多轮用户原文，请保护 work/ 目录。漏记的约束无法自动恢复。普通 verify 与检查点 finish 依赖手填证据。使用 [verify-review](docs/failure-review.md) 绑定回归收据后，Guard 会复核关联文件是否变化。断言是否符合实际需求仍需复核。
 - **隐私与仓库卫生**：请在业务项目的 `.gitignore` 中忽略 `work/tasks/` 与 `reviews.jsonl`，不要把密钥、凭据或私人信息写入需求记录。详见 [数据与安全说明](SECURITY.md)。
 
 ---
@@ -284,7 +329,7 @@ node eval/summary.cjs
 
 ## 灵感与许可
 
-本项目受到开发者社区关于检查左移和任务交接的讨论启发，包括项目发起人转述的 X 用户 Patato 的观点（原帖尚未核实，未引用其原文或代码）。由项目发起人与 AI 助手协作实现。
+本项目受到开发者社区关于检查左移和任务交接的讨论启发。相关 X 原帖与作者归属尚未核实，未引用原文或代码。由项目发起人与 AI 助手协作实现。
 
 延伸阅读：[OpenAI Harness Engineering](https://openai.com/index/harness-engineering/) · [Anthropic Context Engineering](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents) · [Long-running Agents](https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents)
 

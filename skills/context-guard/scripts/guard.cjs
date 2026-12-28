@@ -3,15 +3,70 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { isDeepStrictEqual } = require('node:util')
+const { createHash } = require('node:crypto')
+const { spawnSync } = require('node:child_process')
 
 const usage = {
   init: [], add: ['id', 'text', '[source]'], replace: ['oldId', 'newId', 'text', '[source]'],
   revoke: ['id', 'reason'], verify: ['id', 'evidence'], reopen: ['id', 'reason'],
-  progress: ['text', 'next'], hold: ['reason'], resume: [], restore: [], audit: []
+  progress: ['text', 'next'], hold: ['reason'], resume: [], restore: [], audit: [],
+  'verify-review': ['id', 'caseId']
 }
 
 function ensure(ok, message) {
   if (!ok) throw Error(message)
+}
+
+// Only an explicit CLI binding runs review.cjs. Hooks never execute another
+// script, a command from a checkpoint, or the project's tests.
+function bindReview(id) {
+  const script = path.resolve(__dirname, '../../failure-review/scripts/review.cjs')
+  ensure(fs.existsSync(script), 'Install failure-review alongside context-guard')
+  const stamp = reviewStamp(id, process.cwd())
+  const result = spawnSync(process.execPath, [script, 'audit', id],
+    { encoding: 'utf8', timeout: 15000, windowsHide: true })
+  ensure(result.status === 0, 'Review audit failed: ' + (result.error?.message || result.stderr))
+  const report = JSON.parse(result.stdout)
+  ensure(report.ok && report.id === id && stamp === reviewStamp(id, process.cwd()), 'Review changed during audit')
+  return stamp
+}
+
+// Bind the exact three receipts and recheck the tracked files in the suite.
+// The earlier red implementation is intentionally different from green.
+function reviewStamp(id, root) {
+  const hash = data => createHash('sha256').update(data).digest('hex')
+  function read(name) {
+    ensure(typeof name === 'string' && path.normalize(name) === name && !path.isAbsolute(name), 'Invalid review path')
+    const parts = name.split(path.sep)
+    let file = root
+    for (const part of parts) {
+      ensure(part && part !== '.' && part !== '..' && !part.includes(':'), 'Invalid review path')
+      file = path.join(file, part)
+      ensure(!fs.lstatSync(file).isSymbolicLink(), 'Linked review path')
+    }
+    ensure(fs.statSync(file).isFile(), 'Invalid review file')
+    return fs.readFileSync(file)
+  }
+  const files = ['red', 'green', 'suite'].map(stage => read(path.join('work', 'failure-review', id, stage + '.json')))
+  const suite = JSON.parse(files[2])
+  ensure(suite.node === process.version, 'Review Node version changed')
+  for (const [file, expected] of [...suite.source, ...suite.tests]) {
+    ensure(hash(read(file)) === expected, 'Stale review evidence')
+  }
+  return hash(JSON.stringify(files.map(hash)))
+}
+
+// This is a read-only projection. Never persist a failed audit as a new event.
+function activeRules(state, root = process.cwd()) {
+  const checked = new Map()
+  return state.requirements.filter(r => r.status === 'active').map(r => {
+    if (!r.review) return r
+    const { id, stamp } = r.review
+    if (!checked.has(id)) {
+      try { checked.set(id, reviewStamp(id, root)) } catch { checked.set(id, null) }
+    }
+    return checked.get(id) === stamp ? r : { ...r, evidence: '', stale: true }
+  })
 }
 
 function validate(op, args) {
@@ -20,10 +75,12 @@ function validate(op, args) {
   const min = fields.filter(f => !f.startsWith('[')).length
   ensure(Array.isArray(args) && args.length >= min && args.length <= fields.length,
     'Expected: node guard.cjs ' + op + ' FILE ' + fields.join(' '))
-  args.forEach((value, i) => {
+  for (let i = 0; i < args.length; i++) {
+    const value = args[i]
     ensure(typeof value === 'string' && value.trim(), 'Missing ' + fields[i])
     if (/id$/i.test(fields[i])) ensure(!/\s/.test(value), 'Invalid ID')
-  })
+  }
+  if (op === 'verify-review') ensure(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(args[1]), 'Invalid review case ID')
 }
 
 // Keep the original user text intact. Only IDs determine which rule is changed.
@@ -51,7 +108,14 @@ function apply(state, byId, event) {
       } else if (op === 'revoke') {
         current.status = 'revoked'
         current.reason = detail
+      } else if (op === 'verify-review') {
+        ensure(typeof event.stamp === 'string' && /^[0-9a-f]{64}$/.test(event.stamp), 'Missing review stamp')
+        current.review = { id: detail, stamp: event.stamp }
+        current.evidence = 'failure-review/' + detail
+        delete state.hold
       } else {
+        ensure(op !== 'verify' || !current.review, 'Use verify-review or explicitly reopen the requirement')
+        delete current.review
         current.evidence = op === 'verify' ? detail : ''
         if (op === 'verify') delete state.hold
       }
@@ -98,7 +162,9 @@ function write(file, op, args) {
     else ensure(stat?.isFile(), 'Expected an existing checkpoint file')
     const state = op === 'init' ? empty() : load(file)
     const index = new Map(state.requirements.map(r => [r.id, r]))
-    apply(state, index, { op, args, at: new Date().toISOString() })
+    const event = { op, args, at: new Date().toISOString() }
+    if (op === 'verify-review') event.stamp = bindReview(args[1])
+    apply(state, index, event)
     fs.writeFileSync(temp, JSON.stringify(state, null, 2) + '\n', { mode: 0o600, flag: 'wx' })
     fs.renameSync(temp, file)
   } finally {
@@ -107,29 +173,48 @@ function write(file, op, args) {
   }
 }
 
-function main([op, file, ...args]) {
+function execute(op, file, args = []) {
   ensure(file && Object.hasOwn(usage, op), 'node guard.cjs ' + Object.keys(usage).join('|') + ' FILE [args]')
   validate(op, args)
   if (!['restore', 'audit'].includes(op)) {
     write(file, op, args)
-    console.log(JSON.stringify({ op, saved: true }))
-    return
+    return { op, saved: true }
   }
   const state = load(file)
-  const requirements = state.requirements.filter(r => r.status === 'active')
+  const requirements = activeRules(state)
   const pending = requirements.filter(r => !r.evidence).map(r => r.id)
   if (op === 'restore') {
     const out = { requirements, pending, progress: state.progress, next: state.next }
     if (state.hold) out.hold = state.hold
-    console.log(JSON.stringify(out, null, 2))
-  } else {
-    const ok = requirements.length > 0 && pending.length === 0
-    console.log(JSON.stringify({ ok, active: requirements.length, pending }))
-    if (!ok) process.exitCode = 1
+    return out
   }
+  const ok = requirements.length > 0 && pending.length === 0
+  return { ok, active: requirements.length, pending }
 }
 
-module.exports = { load }
+// Read-only advisory. The caller supplies field names, never their expected values.
+function coverage(requirements, keys) {
+  ensure(Array.isArray(keys) && keys.length > 0 && keys.length <= 64 &&
+    Array.from(keys).every(k => typeof k === 'string' && /^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/.test(k)),
+    'Expected 1-64 field identifiers')
+  const seen = new Set(requirements.flatMap(r => r.text.match(/[a-zA-Z_][a-zA-Z0-9_]*/g) || []))
+  const missing = [...new Set(keys)].filter(k => !seen.has(k))
+  return { ok: !missing.length, missing }
+}
+
+function main([op, file, ...args]) {
+  if (op === 'coverage') {
+    const report = coverage(execute('restore', file).requirements, args)
+    console.log(JSON.stringify(report))
+    if (!report.ok) process.exitCode = 1
+    return
+  }
+  const result = execute(op, file, args)
+  console.log(JSON.stringify(result, null, op === 'restore' ? 2 : 0))
+  if (op === 'audit' && !result.ok) process.exitCode = 1
+}
+
+module.exports = { load, execute, activeRules, coverage }
 if (require.main === module) {
   try { main(process.argv.slice(2)) } catch (error) {
     console.error(error.message)

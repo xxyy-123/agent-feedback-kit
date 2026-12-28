@@ -34,7 +34,7 @@ for (const host of ['codex', 'dsh', 'claude', 'claude']) {
   install(host, 0)
   if(host==='codex') assert.ok(fs.existsSync(path.join(project,'.agents/skills/context-guard/scripts/guard.cjs')))
   const base = path.join(project, host === 'claude' ? '.claude' : '.agents', 'skills')
-  for (const entry of ['failure-review/SKILL.md', 'context-checkpoint/SKILL.md', 'context-checkpoint/scripts/state.cjs']) {
+  for (const entry of ['failure-review/SKILL.md', 'failure-review/scripts/review.cjs', 'context-checkpoint/SKILL.md', 'context-checkpoint/scripts/state.cjs']) {
     assert.deepEqual(fs.readFileSync(path.join(base, entry)), fs.readFileSync(path.join('skills', entry)))
   }
 }

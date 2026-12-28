@@ -11,6 +11,8 @@
 
 ## 组件与边界
 
+从完整仓库安装。源码中的 `runtime.mjs` 指向同仓库 `adapters/dsh/runtime.mjs` 的通用脚本执行模块。安装器将该模块本身复制进插件，安装后不依赖源码目录、DSH 宿主或其配置。项目模式忽略全局 `ANTIGRAVITY_AFK_CONFIG` 覆盖，防止无意读取其他项目的脚本授权。
+
 - `bridge.mjs`：读取 Antigravity 自有配置（默认 `~/.gemini/config/agent-feedback-kit.json`）；
   以当前 Node 可执行文件（不经 shell）启动明确授权的 JavaScript hook；解析 Codex 风格输出；
   处理超时、输出大小限制与失败放行。
@@ -109,7 +111,7 @@ node adapters/antigravity/bin/install.mjs --force
 | `enabled` | `true` | 设为 `false` 时所有 Hook 立即跳过（无需重启 Antigravity）。 |
 | `authorizedScripts` | `[]` | 显式授权的 JS 脚本路径列表。相对路径相对于配置文件所在目录解析，支持 `~`。 |
 | `periodicCheckSteps` | `15` | 周期性轻量核对间隔（轮内后续模型调用次数）。设为 `0` 完全关闭周期核对。 |
-| `defaultTimeoutSec` | `10` | 单个授权脚本的超时秒数（超时终止进程树并放行）。 |
+| `defaultTimeoutSec` | `10` | 单个授权脚本的超时秒数（超时放行并尝试终止脚本）。 |
 | `maxOutputBytes` | `262144` | 单个授权脚本 stdout 上限（256 KiB）；超出视为截断失败并放行。 |
 | `diagnostics` | `true` | 是否向 `<antigravity-home>/agent-feedback-kit/diagnostics.jsonl` 追加元数据日志。 |
 
@@ -135,7 +137,7 @@ node adapters/antigravity/bin/setup.mjs --enable
 | --- | --- | --- |
 | `SessionStart` | `SessionStart`（`source: "startup"`） | 仅在新会话首次触发时运行（重复事件去重）；若有输出，经 `injectSteps[].systemMessage` 注入。 |
 | `PreInvocation`（`invocationNum === 0`） | `UserPromptSubmit`（`prompt: lastUserInput`） | 每轮首次模型调用核对有效需求，同时重置周期计数和 Stop 锁；同一步重复触发去重；经 `injectSteps[].systemMessage` 注入。 |
-| `PreInvocation`（`invocationNum > 0`） | `UserPromptSubmit`（`prompt: ""`, `periodic: true`） | 轮内连续模型调用累计达到 `periodicCheckSteps`（默认 15）时触发一次轻量核对并清零计数；未达阈值直接快速返回 `{}`，不启动子进程。 |
+| `PreInvocation`（`invocationNum > 0`） | `UserPromptSubmit`（`prompt: ""`, `periodic: true`） | 轮内收到的模型调用事件累计达到 `periodicCheckSteps`（默认 15）时触发一次轻量核对并清零计数；未达阈值直接快速返回 `{}`，不启动子进程。 |
 | `Stop` | `Stop`（`stop_hook_active`） | 仅在正常结束（`NO_TOOL_CALL` 或省略）时检查；首次有待验需求时返回 `{"decision":"continue","reason":"..."}` 续行一步；同一轮再次 Stop 时传 `stop_hook_active: true` 并在适配器侧强制放行（返回 `{}`）。 |
 
 ## 会话隔离、防重复、超时与异常放行
@@ -152,6 +154,8 @@ node adapters/antigravity/bin/setup.mjs --enable
 - **同步阻塞执行**：Antigravity 的 command hook 为同步执行，因此本适配器在未达周期阈值或禁用时采用零子进程快速返回路径，并默认对授权脚本施加 10 秒超时限制。
 
 ## 验证
+
+调用序号可以跳跃。周期以实际收到的事件计数，连续重复且具有相同 `initialNumSteps` 和 `invocationNum` 的事件只计一次。授权列表为空时跳过会话状态读写，避免在首次授权前占用去重标记。
 
 在完整仓库根目录运行以下测试。测试模拟宿主事件并调用真实 Guard 脚本，不能据此判断真实对话的需求遗漏率。
 

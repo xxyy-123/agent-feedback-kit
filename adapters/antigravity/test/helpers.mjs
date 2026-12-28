@@ -22,7 +22,7 @@ export function makeTempEnv(prefix = 'afk-agy-test-') {
     antigravityHome,
     project,
     artifacts,
-    env: { ...process.env, ANTIGRAVITY_HOME: antigravityHome },
+    env: { ...process.env, ANTIGRAVITY_AFK_CONFIG: '', PLUGIN_DATA: '', ANTIGRAVITY_HOME: antigravityHome },
     cleanup() {
       rmSync(root, { recursive: true, force: true })
     },

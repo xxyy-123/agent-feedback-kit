@@ -2,6 +2,8 @@
 
 [项目首页](../README.md) · [演示数据](../examples/orders.json) · [安全说明](../SECURITY.md)
 
+[防复发检查的完整流程](failure-review.md) · [Antigravity 项目与全局插件](../adapters/antigravity/README.md)
+
 ## 更新和卸载
 
 先用 node install.cjs codex ../my-project --dry-run 预览。替换 codex 可检查 dsh 或 claude。旧版文件有差异时会退出并列出冲突路径。先备份并比较自己改过的内容，再将旧技能目录移出扫描路径，运行安装器，按需合并自定义内容。
