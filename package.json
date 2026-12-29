@@ -30,6 +30,7 @@
     "docs/cli.md"
   ],
   "scripts": {
-    "test": "node tests/cli.cjs"
+    "test": "node tests/cli.cjs",
+    "test:ci": "node scripts/ci.cjs"
   }
 }

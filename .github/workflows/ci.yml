@@ -4,6 +4,10 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 permissions:
   contents: read
 jobs:
@@ -11,10 +15,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-15]
+        os: [ubuntu-latest, windows-latest]
         node: [20, 24]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v5
         with:
@@ -22,24 +26,21 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: ${{ matrix.node }}
-      - run: node test.cjs
-      - run: node tests/cli.cjs
-      - run: node tests/automation.cjs
-      - run: node eval/matrix.cjs --test
-      - run: node eval/report-matrix.cjs
-      - run: node eval/chart.cjs
-      - run: node tests/properties/check.cjs
-      - run: node tests/properties/mutations.cjs
-      - run: node --test tests/regression/review.test.cjs
-      - run: node tests/regression/demo.cjs
-      - run: node eval/recurrence.cjs --self-test
-      - run: node eval/replay.cjs
-      - run: npm --prefix adapters/dsh test
-      - run: npm --prefix adapters/antigravity test
-      - run: node demo.cjs
-      - run: node scripts/docs.cjs
-      - run: node test-guard.cjs --long
-      - run: node test-guard-hooks.cjs
-      - run: node demo-guard.cjs
-      - run: node eval/test.cjs
-      - run: node eval/summary.cjs
+      - run: npm run test:ci
+  test-macos:
+    runs-on: macos-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+      - name: Run CI suite on Node 20
+        run: npm run test:ci
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Run CI suite on Node 24
+        run: npm run test:ci

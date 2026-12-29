@@ -178,7 +178,8 @@ test('DSH adapter maps lifecycle events, restores compaction, and guards Stop lo
         type: 'compaction/end',
         data: { compactionId: 'failed-1', turn: 3, error: { message: 'summary failed' } },
       })
-      await new Promise((resolvePromise) => setTimeout(resolvePromise, 250))
+      await waitFor(() => diagnosticLines(dshHome).filter((line) => line.hookEvent === 'PreCompact').length >= 3)
+      await new Promise((resolvePromise) => setTimeout(resolvePromise, 100))
       const afterFailure = await preStep(
         { agent, messages: [], turn: 3, step: 3, signal },
         async () => ({ kind: 'enter', messages: [runtimeMessage('r-fail', 'still here')] }),
@@ -214,7 +215,7 @@ test('DSH adapter maps lifecycle events, restores compaction, and guards Stop lo
       harness.handlers.get('dispose')[0]()
     })
   } finally {
-    rmSync(root, { recursive: true, force: true })
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 })
 
@@ -273,6 +274,6 @@ test('hook failures fail open, aborted signals skip execution, and rejected step
       harness.handlers.get('dispose')[0]()
     })
   } finally {
-    rmSync(root, { recursive: true, force: true })
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 })
