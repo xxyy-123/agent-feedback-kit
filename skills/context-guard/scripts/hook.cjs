@@ -31,16 +31,39 @@ function startEmpty(root, file) {
   execute('init', file)
 }
 
-function formatRecovery(state, rules, missing, file, isCompact) {
-  const lines = [
-    isCompact
-      ? '已压缩恢复（context-guard，仅作线索，先核对工作区再继续）：'
-      : '会话恢复（context-guard，仅作线索，先核对任务匹配再继续）：',
-    `记录 ${JSON.stringify(file)}`,
-  ]
+// Discover named cross-session handoff tasks under work/tasks/<name>/task.json
+// without breaking session isolation of guard-<session_id>/intent.json files.
+function findOpenHandoffTasks(cwd) {
+  const tasksRoot = path.join(cwd, 'work', 'tasks')
+  let entries
+  try {
+    const stat = fs.lstatSync(tasksRoot)
+    if (!stat.isDirectory() || stat.isSymbolicLink()) return []
+    entries = fs.readdirSync(tasksRoot, { withFileTypes: true })
+  } catch {
+    return []
+  }
+  const found = []
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.isSymbolicLink()) continue
+    if (entry.name.startsWith('guard-')) continue
+    const candidate = path.join(tasksRoot, entry.name, 'task.json')
+    try {
+      const stat = fs.lstatSync(candidate)
+      if (!stat.isFile() || stat.isSymbolicLink()) continue
+      const state = load(candidate)
+      if (state.status === 'open') found.push({ file: candidate, state })
+    } catch {
+      // Ignore unreadable or non-guard JSON files.
+    }
+  }
+  return found
+}
+
+function formatRecovery(state, rules, missing, file, header) {
+  const lines = [header, `记录 ${JSON.stringify(file)}`]
   if (state.goal) lines.push('目标 ' + clip(state.goal, 120))
   lines.push(`有效 ${rules.length} 条，待验 ${missing.length} 条`)
-  // Put unverified rules first so they are never truncated before verified ones.
   const ordered = [...rules.filter(r => !r.evidence), ...rules.filter(r => r.evidence)]
   const limit = Math.max(40, Math.floor(1100 / Math.max(1, ordered.length)))
   let length = lines.join('\n').length
@@ -67,23 +90,40 @@ function handle(event) {
       !/^[a-zA-Z0-9_-]{1,100}$/.test(event.session_id || '') || !path.isAbsolute(event.cwd) || event.agent_id) return {}
   if (name === 'Stop' && event.stop_hook_active) return {}
 
-  const file = path.join(event.cwd, 'work', 'tasks', 'guard-' + event.session_id, 'intent.json')
-  let exists = fs.existsSync(file)
+  const sessionFile = path.join(event.cwd, 'work', 'tasks', 'guard-' + event.session_id, 'intent.json')
+  let file = sessionFile
+  let state = null
+  let handoffDiscovered = false
 
-  // Silent when no open task exists (opt-in auto-init only via AFK_AUTO_INIT=1).
-  if (!exists) {
-    if (name !== 'UserPromptSubmit' || process.env.AFK_AUTO_INIT !== '1') return {}
-    const kind = intent(event.prompt, false)
-    if (kind !== 'complex' ||
-        /只读|只讨论|只说|(?:不|禁止|别|先不)(?:要|得|准|允许)?(?:写|改|修改|建档|创建|记录|保存)|read.only|do not|don't|no writes/i.test(event.prompt || '')) {
+  if (fs.existsSync(sessionFile)) {
+    state = load(sessionFile)
+  } else {
+    const handoffs = findOpenHandoffTasks(event.cwd)
+    if (handoffs.length === 1) {
+      file = handoffs[0].file
+      state = handoffs[0].state
+      handoffDiscovered = true
+    } else if (handoffs.length > 1 && name === 'SessionStart') {
+      const names = handoffs.map(h => path.basename(path.dirname(h.file))).slice(0, 4).join('、')
+      return {
+        hookSpecificOutput: {
+          hookEventName: 'SessionStart',
+          additionalContext: `[context-guard] 发现 ${handoffs.length} 个未结项交接任务（${names}），请确认目标路径后运行 restore。`,
+        },
+      }
+    } else if (name === 'UserPromptSubmit' && process.env.AFK_AUTO_INIT === '1') {
+      const kind = intent(event.prompt, false)
+      if (kind !== 'complex' ||
+          /只读|只讨论|只说|(?:不|禁止|别|先不)(?:要|得|准|允许)?(?:写|改|修改|建档|创建|记录|保存)|read.only|do not|don't|no writes/i.test(event.prompt || '')) {
+        return {}
+      }
+      startEmpty(event.cwd, sessionFile)
+      state = load(sessionFile)
+    } else {
       return {}
     }
-    startEmpty(event.cwd, file)
-    exists = true
   }
 
-  const state = load(file)
-  // Closed tasks produce zero context noise.
   if (state.status === 'closed') return {}
 
   const rules = activeRules(state, event.cwd)
@@ -94,7 +134,7 @@ function handle(event) {
     const summary = missing.slice(0, 4).map(r => `${r.id}(${clip(r.text, 24)})`).join('、')
     const more = missing.length > 4 ? ` 等 ${missing.length} 条` : ''
     return {
-      systemMessage: `当前会话仍有 ${missing.length} 条红线未验收：${summary}${more}。请用 verify（可带 --cmd）核验后再交付，或用 hold 暂停。记录 ${file}`,
+      systemMessage: `当前会话仍有 ${missing.length} 条红线未验收：${summary}${more}。请用 verify --all --cmd 或 close --cmd 一次硬验收后交付，或用 hold 暂停。记录 ${file}`,
     }
   }
 
@@ -105,16 +145,19 @@ function handle(event) {
   }
 
   if (name === 'SessionStart') {
+    const header = handoffDiscovered
+      ? '跨会话发现唯一未结项交接任务（context-guard，仅作线索，核对匹配后继续）：'
+      : event.source === 'compact'
+        ? '已压缩恢复（context-guard，仅作线索，先核对工作区再继续）：'
+        : '会话恢复（context-guard，仅作线索，先核对任务匹配再继续）：'
     return {
       hookSpecificOutput: {
         hookEventName: 'SessionStart',
-        additionalContext: formatRecovery(state, rules, missing, file, event.source === 'compact'),
+        additionalContext: formatRecovery(state, rules, missing, file, header),
       },
     }
   }
 
-  // Normal UserPromptSubmit on an open task: ultra-compact single-line pointer
-  // (~70-110 chars) instead of dumping the entire rule table every turn.
   const kind = intent(event.prompt, true)
   const label = clip(state.goal || rules[0]?.text || '未命名任务', 36)
   const holdTag = state.hold ? ' | 已暂停' : ''
@@ -125,11 +168,11 @@ function handle(event) {
   } else if (missing.some(r => r.stale)) {
     lines.push('关联回归证据已变化，请先 restore 重新核验。')
   } else if (kind === 'mixed') {
-    lines.push('本轮含追问与变更：回答疑问，仅对明确指令执行 replace/revoke/reject。')
+    lines.push('本轮含追问与变更：回答疑问，仅对明确指令用 save(replace/revoke/rejected) 一次更新。')
   } else if (kind === 'question') {
     lines.push('疑似追问：先回答，未下达修改指令则保留原红线。')
   } else if (kind === 'change') {
-    lines.push('疑似变更：仅用 replace/revoke/reject 更新冲突项。')
+    lines.push('疑似变更：用 save 一次更新 replace/revoke/rejected。')
   } else if (typeof event.prompt === 'string' && /保留|保持|preserve|keep/i.test(event.prompt) && /[a-zA-Z_]\w*\s*=/.test(event.prompt)) {
     lines.push('可用 coverage 核对原消息中的保留字段名。')
   } else if (event.periodic && missing.length) {

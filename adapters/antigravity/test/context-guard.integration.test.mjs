@@ -167,6 +167,29 @@ test('end-to-end with installed plugin and real Context Guard guard.cjs + hook.c
     assert.equal(closed.closed, true)
     const afterClose = runHookCli({ ...base, hookEventName: 'PreInvocation', invocationNum: 0, initialNumSteps: 20, lastUserInput: 'new topic' }, { env: ctx.env, runnerPath })
     assert.deepEqual(afterClose.json, {})
+
+    // 9. Cross-session auto-discovery of unique open work/tasks/handoff/task.json on SessionStart.
+    const handoffFile = join(ctx.project, 'work', 'tasks', 'handoff', 'task.json')
+    runGuard(guardScript, ['save', handoffFile, JSON.stringify({
+      goal: 'cross-session handoff',
+      rules: [{ id: 'H1', text: 'use opt-answer-reveal' }],
+      rejected: [{ option: 'globalThis.__quizCache', reason: 'mutates global state' }],
+    })], ctx.project)
+    const freshId = 'e2e-session-003'
+    const freshBase = {
+      conversationId: freshId,
+      cwd: ctx.project,
+      artifactDirectoryPath: join(ctx.artifacts, freshId),
+    }
+    const discoveredStart = runHookCli({ ...freshBase, hookEventName: 'SessionStart' }, { env: ctx.env, runnerPath })
+    assert.equal(discoveredStart.status, 0)
+    const discoveredText = discoveredStart.json.injectSteps[0].systemMessage.systemMessage
+    assert.ok(discoveredText.includes('跨会话发现唯一未结项交接任务'))
+    assert.ok(discoveredText.includes('opt-answer-reveal'))
+    assert.ok(discoveredText.includes('globalThis.__quizCache'))
+    runGuard(guardScript, ['close', handoffFile, 'done', '--cmd', 'node -e "process.exit(0)"'], ctx.project)
+    const afterHandoffClose = runHookCli({ ...freshBase, hookEventName: 'PreInvocation', invocationNum: 0, initialNumSteps: 2, lastUserInput: 'next' }, { env: ctx.env, runnerPath })
+    assert.deepEqual(afterHandoffClose.json, {})
   } finally {
     ctx.cleanup()
   }

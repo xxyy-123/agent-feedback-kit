@@ -10,7 +10,7 @@ const base = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-mutants-'))
 const scripts = 'skills/context-guard/scripts'
 const mutants = [
   ['hook.cjs', ' || state.hold)', ')', 'unexpected reminder'],
-  ['guard.cjs', '      delete state.hold\n      state.changes.push({ op: \'verify\', id: parsed.id, mode: \'manual\', at })', '      state.changes.push({ op: \'verify\', id: parsed.id, mode: \'manual\', at })', 'restore'],
+  ['guard.cjs', '      delete state.hold\n      state.changes.push({ op: \'verify\', ids: targets.map(t => t.id), mode: \'manual\', at })', '      state.changes.push({ op: \'verify\', ids: targets.map(t => t.id), mode: \'manual\', at })', 'restore'],
   ['guard.cjs', 'state.status === \'open\' && requirements.length > 0 && pending.length === 0', 'state.status === \'open\' && pending.length === 0', 'audit'],
   ['guard.cjs', '    current.evidence = \'\'', '    current.evidence = current.evidence', 'restore'],
 ]

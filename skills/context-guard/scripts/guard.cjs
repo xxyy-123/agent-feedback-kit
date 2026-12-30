@@ -15,7 +15,7 @@ const usage = {
   replace: ['oldId', 'newId', 'text', '[source]'],
   revoke: ['id', 'reason'],
   reject: ['option', 'reason'],
-  verify: ['id', 'evidence'],
+  verify: ['id[,id2...]|--all', 'evidence|--cmd'],
   'verify-review': ['id', 'caseId'],
   reopen: ['id', 'reason'],
   progress: ['text', 'next'],
@@ -23,7 +23,7 @@ const usage = {
   resume: [],
   restore: [],
   audit: [],
-  close: ['[reason]'],
+  close: ['[reason]', '[--cmd <command>]', '[--force]'],
 }
 
 const HOLLOW_EVIDENCE = /^(ok|done|yes|pass|passed|checked|verified|confirmed|fixed|good|tested|已检查|已完成|已核验|已确认|已通过|已核对|通过|没问题|完成|ok了|好了)$/i
@@ -40,7 +40,7 @@ function nonEmpty(value, label) {
 
 function validId(value) {
   const id = nonEmpty(value, 'id')
-  ensure(!/\s/.test(id), 'Invalid ID')
+  ensure(!/\s/.test(id) && !id.includes(','), 'Invalid ID')
   return id
 }
 
@@ -234,7 +234,7 @@ function activeRules(state, root = process.cwd()) {
 }
 
 function addRejected(state, option, reason) {
-  const opt = nonEmpty(option, 'option')
+  const opt = nonEmpty(option, 'option').trim()
   const why = typeof reason === 'string' ? reason.trim() : ''
   const existing = state.rejected.find(r => r.option === opt)
   if (existing) {
@@ -245,33 +245,52 @@ function addRejected(state, option, reason) {
 }
 
 function parseVerifyArgs(args) {
-  ensure(Array.isArray(args) && args.length >= 2, 'Expected: node guard.cjs verify FILE <id> <evidence> | --cmd <command> [--note <note>]')
-  const id = validId(args[0])
+  ensure(Array.isArray(args) && args.length >= 2, 'Expected: node guard.cjs verify FILE <id[,id2...]|--all> <evidence> | --cmd <command> [--note <note>]')
+  let ids = null
+  let all = false
+  if (args[0] === '--all') {
+    all = true
+  } else {
+    const raw = nonEmpty(args[0], 'id')
+    ids = [...new Set(raw.split(',').map(part => validId(part)))]
+  }
   const rest = args.slice(1)
   const cmdIdx = rest.indexOf('--cmd')
   if (cmdIdx === -1) {
-    ensure(rest.length === 1, 'Expected: node guard.cjs verify FILE <id> <evidence>')
-    return { id, mode: 'manual', evidence: validateEvidence(rest[0]) }
+    ensure(rest.length === 1, 'Expected: node guard.cjs verify FILE <id[,id2...]|--all> <evidence>')
+    return { ids, all, mode: 'manual', evidence: validateEvidence(rest[0]) }
   }
-  ensure(cmdIdx === 0 && rest.length >= 2, 'Expected: node guard.cjs verify FILE <id> --cmd <command> [--note <note>]')
+  ensure(cmdIdx === 0 && rest.length >= 2, 'Expected: node guard.cjs verify FILE <id[,id2...]|--all> --cmd <command> [--note <note>]')
   const cmd = nonEmpty(rest[1], 'command')
   let note = ''
   if (rest.length > 2) {
     ensure(rest.length === 4 && rest[2] === '--note', 'Unexpected verify options')
     note = nonEmpty(rest[3], 'note')
   }
-  return { id, mode: 'cmd', cmd, note }
+  return { ids, all, mode: 'cmd', cmd, note }
 }
 
 function parseCloseArgs(args) {
   let force = false
+  let cmd = ''
+  let note = ''
   const parts = []
-  for (const arg of args) {
-    if (arg === '--force') force = true
-    else parts.push(arg)
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]
+    if (arg === '--force') {
+      force = true
+    } else if (arg === '--cmd') {
+      ensure(i + 1 < args.length, 'Missing command after --cmd')
+      cmd = nonEmpty(args[++i], 'command')
+    } else if (arg === '--note') {
+      ensure(i + 1 < args.length, 'Missing note after --note')
+      note = nonEmpty(args[++i], 'note')
+    } else {
+      parts.push(arg)
+    }
   }
-  ensure(parts.length <= 1, 'Expected: node guard.cjs close FILE [reason] [--force]')
-  return { force, reason: parts[0] ? nonEmpty(parts[0], 'reason') : '' }
+  ensure(parts.length <= 1, 'Expected: node guard.cjs close FILE [reason] [--cmd <command>] [--note <note>] [--force]')
+  return { force, cmd, note, reason: parts[0] ? nonEmpty(parts[0], 'reason') : '' }
 }
 
 function applySave(state, payload, at) {
@@ -282,8 +301,47 @@ function applySave(state, payload, at) {
     touched = true
   }
   const byId = new Map(state.requirements.map(r => [r.id, r]))
-  const incoming = payload.rules ?? payload.add
   const added = []
+  const replaced = []
+  const revoked = []
+
+  if (payload.replace !== undefined) {
+    ensure(Array.isArray(payload.replace), 'replace must be an array')
+    for (const item of payload.replace) {
+      ensure(item && typeof item === 'object', 'each replace entry must be {oldId, newId, text}')
+      const oldId = validId(item.oldId)
+      const newId = validId(item.newId)
+      const text = nonEmpty(item.text, 'text')
+      const source = item.source !== undefined ? nonEmpty(item.source, 'source') : 'user'
+      const current = byId.get(oldId)
+      ensure(current?.status === 'active', 'No active requirement: ' + oldId)
+      ensure(!byId.has(newId), 'Duplicate ID: ' + newId)
+      current.status = 'superseded'
+      current.replacedBy = newId
+      const rule = { id: newId, text, source, status: 'active', evidence: '' }
+      state.requirements.push(rule)
+      byId.set(newId, rule)
+      replaced.push(`${oldId}->${newId}`)
+    }
+    touched = true
+  }
+
+  if (payload.revoke !== undefined) {
+    ensure(Array.isArray(payload.revoke), 'revoke must be an array')
+    for (const item of payload.revoke) {
+      ensure(item && typeof item === 'object', 'each revoke entry must be {id, reason}')
+      const id = validId(item.id)
+      const reason = nonEmpty(item.reason, 'reason')
+      const current = byId.get(id)
+      ensure(current?.status === 'active', 'No active requirement: ' + id)
+      current.status = 'revoked'
+      current.reason = reason
+      revoked.push(id)
+    }
+    touched = true
+  }
+
+  const incoming = payload.rules ?? payload.add
   if (incoming !== undefined) {
     ensure(Array.isArray(incoming), 'rules must be an array')
     for (const item of incoming) {
@@ -299,6 +357,7 @@ function applySave(state, payload, at) {
     }
     touched = true
   }
+
   if (payload.rejected !== undefined) {
     ensure(Array.isArray(payload.rejected), 'rejected must be an array')
     for (const item of payload.rejected) {
@@ -311,11 +370,11 @@ function applySave(state, payload, at) {
     touched = true
   }
   if (payload.progress !== undefined) {
-    state.progress = typeof payload.progress === 'string' ? payload.progress.trim() : ''
+    state.progress = typeof payload.progress === 'string' ? payload.progress : ''
     touched = true
   }
   if (payload.next !== undefined) {
-    state.next = typeof payload.next === 'string' ? payload.next.trim() : ''
+    state.next = typeof payload.next === 'string' ? payload.next : ''
     touched = true
   }
   if (payload.hold !== undefined) {
@@ -323,8 +382,14 @@ function applySave(state, payload, at) {
     else state.hold = nonEmpty(payload.hold, 'hold')
     touched = true
   }
-  ensure(touched, 'save payload must include at least one field (goal, rules, rejected, progress, next, hold)')
-  state.changes.push({ op: 'save', ...(added.length ? { added } : {}), at })
+  ensure(touched, 'save payload must include at least one field (goal, rules, replace, revoke, rejected, progress, next, hold)')
+  state.changes.push({
+    op: 'save',
+    ...(added.length ? { added } : {}),
+    ...(replaced.length ? { replaced } : {}),
+    ...(revoked.length ? { revoked } : {}),
+    at,
+  })
 }
 
 function execute(op, file, args = [], options = {}) {
@@ -419,19 +484,34 @@ function execute(op, file, args = [], options = {}) {
   const byId = new Map(state.requirements.map(r => [r.id, r]))
 
   if (op === 'close') {
-    const { force, reason } = parseCloseArgs(args)
+    const { force, cmd, note, reason } = parseCloseArgs(args)
     const active = activeRules(state, cwd)
-    const pending = active.filter(r => !r.evidence).map(r => r.id)
-    if (!force && (active.length === 0 || pending.length > 0)) {
+    let pendingIds = active.filter(r => !r.evidence).map(r => r.id)
+    let verifiedCount = 0
+    if (cmd && active.length > 0) {
+      const targets = pendingIds.length ? pendingIds.map(id => byId.get(id)) : active.filter(r => !r.review).map(r => byId.get(r.id))
+      for (const target of targets) {
+        ensure(!target.review, 'Use verify-review or explicitly reopen the requirement: ' + target.id)
+      }
+      const check = runCommandCheck(cmd, cwd)
+      for (const target of targets) {
+        target.check = check
+        target.evidence = `cmd[exit=0]: ${check.cmd}${note ? ' | ' + note : ''}`
+      }
+      verifiedCount = targets.length
+      state.changes.push({ op: 'verify', ids: targets.map(t => t.id), mode: 'cmd', at })
+      pendingIds = activeRules(state, cwd).filter(r => !r.evidence).map(r => r.id)
+    }
+    if (!force && (active.length === 0 || pendingIds.length > 0)) {
       return {
         ok: false,
         op: 'close',
         closed: false,
         active: active.length,
-        pending,
+        pending: pendingIds,
         error: active.length === 0
           ? 'No active requirements to close. Pass --force to close an empty task.'
-          : `Unverified requirements remain: ${pending.join(', ')}. Verify first or pass --force.`,
+          : `Unverified requirements remain: ${pendingIds.join(', ')}. Verify first or pass --force.`,
       }
     }
     state.status = 'closed'
@@ -446,6 +526,7 @@ function execute(op, file, args = [], options = {}) {
       op: 'close',
       closed: true,
       status: 'closed',
+      ...(verifiedCount ? { verifiedCount } : {}),
       archivedTo: state.archivedTo,
       handoffHint: '已结项归档（后续对话 0 注入）。建议：将需长期防回退的红线转为自动化测试，将跨任务仓规写入 AGENTS.md。',
     }
@@ -510,20 +591,37 @@ function execute(op, file, args = [], options = {}) {
     state.changes.push({ op: 'reopen', id, at })
   } else if (op === 'verify') {
     const parsed = parseVerifyArgs(args)
-    const current = byId.get(parsed.id)
-    ensure(current?.status === 'active', 'No active requirement: ' + parsed.id)
-    ensure(!current.review, 'Use verify-review or explicitly reopen the requirement')
+    const active = activeRules(state, cwd)
+    let targets
+    if (parsed.all) {
+      const pending = active.filter(r => !r.evidence).map(r => byId.get(r.id))
+      targets = pending.length ? pending : active.filter(r => !r.review).map(r => byId.get(r.id))
+      ensure(targets.length > 0, 'No active requirements to verify')
+    } else {
+      targets = parsed.ids.map(id => {
+        const current = byId.get(id)
+        ensure(current?.status === 'active', 'No active requirement: ' + id)
+        return current
+      })
+    }
+    for (const target of targets) {
+      ensure(!target.review, 'Use verify-review or explicitly reopen the requirement')
+    }
     if (parsed.mode === 'cmd') {
       const check = runCommandCheck(parsed.cmd, cwd)
-      current.check = check
-      current.evidence = `cmd[exit=0]: ${check.cmd}${parsed.note ? ' | ' + parsed.note : ''}`
+      for (const target of targets) {
+        target.check = check
+        target.evidence = `cmd[exit=0]: ${check.cmd}${parsed.note ? ' | ' + parsed.note : ''}`
+      }
       delete state.hold
-      state.changes.push({ op: 'verify', id: parsed.id, mode: 'cmd', at })
+      state.changes.push({ op: 'verify', ids: targets.map(t => t.id), mode: 'cmd', at })
     } else {
-      delete current.check
-      current.evidence = parsed.evidence
+      for (const target of targets) {
+        delete target.check
+        target.evidence = parsed.evidence
+      }
       delete state.hold
-      state.changes.push({ op: 'verify', id: parsed.id, mode: 'manual', at })
+      state.changes.push({ op: 'verify', ids: targets.map(t => t.id), mode: 'manual', at })
     }
   } else if (op === 'verify-review') {
     ensure(args.length === 2, 'Expected: node guard.cjs verify-review FILE <id> <caseId>')

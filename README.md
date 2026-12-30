@@ -237,20 +237,19 @@ node install.cjs claude ../my-project
 <details>
 <summary><strong>CLI 速查与全量本地自检命令</strong></summary>
 
-**Context Guard v2 (`skills/context-guard/scripts/guard.cjs`)**
+**Context Guard v2.1 (`skills/context-guard/scripts/guard.cjs`)**
 
 ```sh
-node skills/context-guard/scripts/guard.cjs save <FILE> '{"goal":"...","rules":[{"id":"R1","text":"..."}],"rejected":[{"option":"...","reason":"..."}],"next":"..."}'
-node skills/context-guard/scripts/guard.cjs replace <FILE> <oldId> <newId> <text> [source]
-node skills/context-guard/scripts/guard.cjs revoke <FILE> <id> <reason>
-node skills/context-guard/scripts/guard.cjs reject <FILE> <option> <reason>
-node skills/context-guard/scripts/guard.cjs verify <FILE> <id> --cmd "<command>" [--note "<note>"]
-node skills/context-guard/scripts/guard.cjs verify <FILE> <id> "<concrete evidence>"
-node skills/context-guard/scripts/guard.cjs hold <FILE> <reason>
-node skills/context-guard/scripts/guard.cjs resume <FILE>
+# 1. 开局 1 次批量建档（跨会话交接推荐 work/tasks/<任务名>/task.json，新会话自动发现唯一未结项任务）
+node skills/context-guard/scripts/guard.cjs save <FILE> '{"goal":"...","rules":[{"id":"R1","text":"..."},{"id":"R2","text":"..."}],"rejected":[{"option":"...","reason":"..."}],"next":"...","hold":"..."}'
+# 2. 中途变更 1 次提交（replace / revoke / rejected / progress / next / hold）
+node skills/context-guard/scripts/guard.cjs save <FILE> '{"replace":[{"oldId":"R2","newId":"R3","text":"..."}],"revoke":[{"id":"R4","reason":"..."}],"rejected":[{"option":"...","reason":"..."}],"next":"..."}'
+# 3. 批量硬验收（或直接用 close --cmd 一步验收并归档）
+node skills/context-guard/scripts/guard.cjs verify <FILE> R1,R3 --cmd "<command>" [--note "<note>"]
+node skills/context-guard/scripts/guard.cjs verify <FILE> --all --cmd "<command>" [--note "<note>"]
+node skills/context-guard/scripts/guard.cjs close <FILE> "<reason>" --cmd "<command>" [--note "<note>"]
 node skills/context-guard/scripts/guard.cjs restore <FILE>
 node skills/context-guard/scripts/guard.cjs audit <FILE>
-node skills/context-guard/scripts/guard.cjs close <FILE> "<reason>" [--force]
 ```
 
 **首次验收通过率统计 (`feedback.cjs`)**

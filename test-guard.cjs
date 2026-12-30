@@ -119,10 +119,68 @@ try {
   const forced = JSON.parse(run(0, 'close', '取消二期', '--force'))
   assert.equal(forced.closed, true)
 
+  // v2.1: batch save (replace + revoke + rejected + progress + hold) in 1 call,
+  // batch verify (id1,id2 & --all), and one-shot close --cmd.
+  run(0, 'save', JSON.stringify({
+    goal: 'v2.1 批量操作验证',
+    rules: [
+      { id: 'B1', text: '保留接口兼容' },
+      { id: 'B2', text: '旧样式类名 opt-hint' },
+      { id: 'B3', text: '待撤销项' },
+      { id: 'B4', text: '保持零依赖' },
+    ],
+    next: '准备变更',
+  }))
+  const batched = JSON.parse(run(0, 'save', JSON.stringify({
+    replace: [{ oldId: 'B2', newId: 'B2b', text: '新类名 opt-answer-reveal' }],
+    revoke: [{ id: 'B3', reason: '不再需要' }],
+    rejected: [{ option: 'globalThis 缓存', reason: '状态污染' }],
+    progress: '已完成替换',
+    next: '跑测试并结项',
+    hold: '等待复核',
+  })))
+  assert.equal(batched.active, 3)
+  assert.deepEqual(batched.pending.sort(), ['B1', 'B2b', 'B4'])
+  assert.equal(load(file).hold, '等待复核')
+
+  // Failing batch verify --cmd leaves state untouched.
+  rejectUnchanged('verify', 'B1,B2b', '--cmd', 'node -e "process.exit(1)"')
+  // Comma-separated batch verify runs once and clears hold.
+  run(0, 'verify', 'B1,B2b', '--cmd', 'node -e "console.log(123)"', '--note', '共享断言')
+  const afterBatch = JSON.parse(run(0, 'restore'))
+  assert.equal(afterBatch.hold, undefined)
+  assert.deepEqual(afterBatch.pending, ['B4'])
+
+  // Failing close --cmd keeps task open and unarchived.
+  rejectUnchanged('close', '失败结项', '--cmd', 'node -e "process.exit(1)"')
+  assert.equal(load(file).status, 'open')
+
+  // One-shot close --cmd verifies remaining pending rule (B4) and archives.
+  const oneShot = JSON.parse(run(0, 'close', '三期结项', '--cmd', 'node -e "console.log(999)"', '--note', '全量单测'))
+  assert.equal(oneShot.ok, true)
+  assert.equal(oneShot.closed, true)
+  assert.equal(oneShot.verifiedCount, 1)
+  assert.ok(fs.existsSync(path.join(root, oneShot.archivedTo)))
+  assert.equal(load(file).status, 'closed')
+
+  // Batch verify --all --cmd verifies all pending rules in one command.
+  run(0, 'save', JSON.stringify({
+    goal: '四期批量验收',
+    rules: [
+      { id: 'C1', text: '规则一' },
+      { id: 'C2', text: '规则二' },
+    ],
+  }))
+  run(0, 'verify', '--all', '--cmd', 'node -e "process.exit(0)"', '--note', '一次性验收')
+  const cAudit = JSON.parse(run(0, 'audit'))
+  assert.equal(cAudit.ok, true)
+  assert.equal(cAudit.hardVerified, 2)
+  assert.equal(cAudit.manualVerified, 0)
+
   fs.writeFileSync(file, '{')
   rejectUnchanged('audit')
   rejectUnchanged('add', 'R4', '不能覆盖损坏状态')
-  console.log('Context Guard v2 passed:', turns, 'updates, batch save, --cmd checks, hollow-evidence gate and close/archive')
+  console.log('Context Guard v2.1 passed:', turns, 'updates, batch save/verify, --cmd close, hollow-evidence gate and close/archive')
 } finally {
   fs.rmSync(root, { recursive: true, force: true })
 }

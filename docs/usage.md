@@ -32,13 +32,14 @@ node skills/context-guard/scripts/guard.cjs save work/demo/task.json '{"goal":"�
 node skills/context-guard/scripts/guard.cjs audit work/demo/task.json
 ```
 
-**第二条命令按设计会失败（退出码 1）。** 验收时优先用 `--cmd` 执行真实测试命令，完成后运行 `close` 归档：
+**第二条命令按设计会失败（退出码 1）。** 验收时优先用批量 `--cmd` 或一步 `close --cmd`（退出码 0 自动验收全部待验红线并归档）：
 
 ```sh
-node skills/context-guard/scripts/guard.cjs verify work/demo/task.json A1 --cmd "node --test" --note "分页请求断言通过"
-node skills/context-guard/scripts/guard.cjs verify work/demo/task.json A2 "375px 视口检查无横向溢出"
-node skills/context-guard/scripts/guard.cjs close work/demo/task.json "演示完成"
+node skills/context-guard/scripts/guard.cjs verify work/demo/task.json A1,A2 --cmd "node --test" --note "分页与窄屏断言通过"
+node skills/context-guard/scripts/guard.cjs close work/demo/task.json "演示完成" --cmd "node --test"
 ```
+
+跨会话交接建议保存在 `work/tasks/<任务名>/task.json`；新开会话的 `SessionStart` 会自动发现项目内唯一一个 `status: "open"` 的交接任务（存在多个时仅提示确认，不合并）。
 
 | 命令 | 退出码 | 含义 |
 | --- | --- | --- |

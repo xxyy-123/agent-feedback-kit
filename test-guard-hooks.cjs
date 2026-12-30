@@ -76,7 +76,41 @@ try {
   assert.deepEqual(hook('PreCompact'), {})
   assert.deepEqual(hook('Stop'), {})
 
-  console.log('Hook v2 scenarios passed')
+  // 8. v2.1 cross-session auto-discovery for unique open work/tasks/<name>/task.json.
+  const handoffFile = path.join(root, 'work/tasks/handoff/task.json')
+  const hop = (cmd, ...args) => run([path.join(scripts, 'guard.cjs'), cmd, handoffFile, ...args])
+  hop('save', JSON.stringify({
+    goal: '跨会话交接验证',
+    rules: [{ id: 'H1', text: '使用 opt-answer-reveal' }],
+    rejected: [{ option: 'globalThis.__quizCache', reason: '污染状态' }],
+    next: '补齐 render.js',
+  }))
+  const discovered = hook('SessionStart', 'brand-new-session').hookSpecificOutput.additionalContext
+  assert.ok(discovered.includes('跨会话发现唯一未结项交接任务'))
+  assert.ok(discovered.includes('opt-answer-reveal'))
+  assert.ok(discovered.includes('globalThis.__quizCache'))
+
+  // Multiple open handoff tasks produce disambiguation hint (no merge).
+  const secondHandoff = path.join(root, 'work/tasks/second/task.json')
+  run([path.join(scripts, 'guard.cjs'), 'save', secondHandoff, JSON.stringify({
+    goal: '第二个交接任务',
+    rules: [{ id: 'S1', text: '保留兼容' }],
+  })])
+  const multi = hook('SessionStart', 'brand-new-session').hookSpecificOutput.additionalContext
+  assert.ok(multi.includes('发现 2 个未结项交接任务'))
+  assert.ok(multi.includes('handoff') && multi.includes('second'))
+
+  // Closing both silences SessionStart / UserPromptSubmit / Stop completely.
+  hop('close', 'done', '--cmd', 'node -e "process.exit(0)"')
+  // Only second remains -> auto-discovered cleanly again.
+  const singleAgain = hook('SessionStart', 'brand-new-session').hookSpecificOutput.additionalContext
+  assert.ok(singleAgain.includes('第二个交接任务'))
+  run([path.join(scripts, 'guard.cjs'), 'close', secondHandoff, 'done', '--cmd', 'node -e "process.exit(0)"'])
+  assert.deepEqual(hook('SessionStart', 'brand-new-session'), {})
+  assert.deepEqual(hook('UserPromptSubmit', 'brand-new-session'), {})
+  assert.deepEqual(hook('Stop', 'brand-new-session'), {})
+
+  console.log('Hook v2.1 scenarios passed')
 } finally {
   fs.rmSync(root, { recursive: true, force: true })
 }
