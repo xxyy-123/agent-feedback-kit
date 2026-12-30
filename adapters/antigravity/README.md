@@ -1,9 +1,9 @@
 # Agent Feedback Kit · Antigravity 宿主适配器
 
 这是 **Agent Feedback Kit 的独立 Google Antigravity 宿主适配器**，包名为
-`antigravity-agent-feedback-kit`。它将仓库现有的 3 个便携式 Skills
-（`context-guard`、`context-checkpoint`、`failure-review`）打包为原生 Antigravity
-插件，并通过原生 `hooks.json` 将 Context Guard `hook.cjs` 接入 Antigravity 的模型生命周期。
+`antigravity-agent-feedback-kit`。它将仓库统一的 2 个便携式 Skills
+（`context-guard`、`failure-review`）打包为原生 Antigravity
+插件，并通过原生 `hooks.json` 将 Context Guard `hook.cjs` 接入 Antigravity 的模型生命周期（默认关闭周期性打断 `periodicCheckSteps: 0`）。
 
 需求存储、新增、替换、撤销、核验、恢复和审计全部由上游 Context Guard
 （`guard.cjs` / `hook.cjs`）完成，本适配器不重复实现需求管理逻辑，不维护第二份需求清单，

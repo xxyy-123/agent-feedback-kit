@@ -39,7 +39,7 @@ test('setup discovers a DSH-installed Context Guard skill and writes only relati
     let saved = readConfig(first.configFile)
     assert.deepEqual(saved, {
       enabled: true,
-      periodicCheckSteps: 15,
+      periodicCheckSteps: 0,
       requireGuardState: true,
       authorizedScripts: ['skills/context-guard/scripts/hook.cjs'],
     })
@@ -144,7 +144,7 @@ test('setup CLI configures a DSH home and exposes help/error exit codes', () => 
     })
     assert.equal(configured.status, 0, configured.stderr)
     assert.match(configured.stdout, /Configured agent-feedback-kit for DeepSeek Harness/)
-    assert.match(configured.stdout, /every 15 model steps/)
+    assert.match(configured.stdout, /disabled/)
     assert.equal(configured.stderr, '')
     assert.deepEqual(readConfig(join(dshHome, 'agent-feedback-kit.json')).authorizedScripts, [
       'skills/context-guard/scripts/hook.cjs',

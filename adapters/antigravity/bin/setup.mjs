@@ -24,7 +24,7 @@ Never modifies ~/.gemini/config/config.json, ~/.codex/hooks.json, or ~/.dsh/.
                                 <antigravity-home>/plugins/agent-feedback-kit/skills/context-guard/scripts/hook.cjs
   --project <dir>             Configure only the project plugin
   --antigravity-home <dir>    Antigravity config root (default: $ANTIGRAVITY_HOME or ~/.gemini/config)
-  --periodic-steps <int>      Periodic requirement check interval in model calls (default: 15, 0 disables)
+  --periodic-steps <int>      Periodic requirement check interval in model calls (default: 0, disabled)
   --enable                    Set enabled: true
   --disable                   Set enabled: false
   -h, --help                  Show this help`

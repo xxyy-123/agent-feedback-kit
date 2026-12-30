@@ -1,15 +1,15 @@
 'use strict'
 
-// Independent specification: no event replay, timestamps, disk format or production imports.
+// Independent specification: no disk format or production imports.
 // Keep only facts that the public operations need, plus retired IDs to forbid reuse.
 function blank() {
-  return { live: new Map(), retired: new Set(), progress: '', next: '' }
+  return { status: 'open', goal: '', live: new Map(), retired: new Set(), rejected: [], progress: '', next: '' }
 }
 
 function step(s, [op, id, value, text, source]) {
   const rule = s.live.get(id)
   const used = key => s.live.has(key) || s.retired.has(key)
-  const t = { ...s, live: new Map(s.live), retired: new Set(s.retired) }
+  const t = { ...s, live: new Map(s.live), retired: new Set(s.retired), rejected: [...s.rejected] }
   function insert(key, body, origin = 'user') {
     t.live.set(key, { id: key, text: body, status: 'active', source: origin, evidence: '' })
   }
@@ -42,8 +42,16 @@ function step(s, [op, id, value, text, source]) {
 function view(s) {
   const requirements = Array.from(s.live.values())
   const pending = requirements.flatMap(r => r.evidence === '' ? [r.id] : [])
-  return { requirements, pending, progress: s.progress, next: s.next,
-    ...(s.hold === undefined ? {} : { hold: s.hold }) }
+  return {
+    status: s.status,
+    goal: s.goal,
+    requirements,
+    pending,
+    rejected: s.rejected,
+    progress: s.progress,
+    next: s.next,
+    ...(s.hold === undefined ? {} : { hold: s.hold }),
+  }
 }
 
 function key(s) {
@@ -54,8 +62,8 @@ function key(s) {
 function alphabet(ids) {
   return [['hold', 'discuss'], ['resume'], ['progress', 'started', 'review'],
     ...ids.flatMap(id => [
-      ['add', id, id], ['verify', id, 'checked'], ['reopen', id, 'changed'],
-      ['revoke', id, 'withdrawn'], ...ids.map(to => ['replace', id, to, to])
+      ['add', id, id], ['verify', id, 'verified in test'], ['reopen', id, 'changed'],
+      ['revoke', id, 'withdrawn'], ...ids.map(to => ['replace', id, to, to]),
     ])]
 }
 

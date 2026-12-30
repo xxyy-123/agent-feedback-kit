@@ -22,7 +22,7 @@ function makeRecorderScript(ctx) {
   `)
 }
 
-test('default periodic interval is 15 model calls and fires again at 30', async () => {
+test('default periodic interval is disabled (0) and opt-in 15 fires at 15 and 30', async () => {
   const ctx = makeTempEnv('afk-agy-periodic-15-')
   try {
     const script = makeRecorderScript(ctx)
@@ -34,10 +34,20 @@ test('default periodic interval is 15 model calls and fires again at 30', async 
       hookEventName: 'PreInvocation',
     }
 
+    for (let inv = 1; inv <= 20; inv += 1) {
+      assert.deepEqual(
+        await handleAntigravityHook({ ...base, invocationNum: inv, initialNumSteps: inv * 2 }, { env: ctx.env, home: ctx.root }),
+        {},
+      )
+    }
+
+    writeAdapterConfig(ctx.antigravityHome, { authorizedScripts: [script], periodicCheckSteps: 15 })
     const firedAt = []
     for (let inv = 1; inv <= 30; inv += 1) {
       const res = await handleAntigravityHook({
         ...base,
+        conversationId: 'conv-p15-optin',
+        artifactDirectoryPath: join(ctx.artifacts, 'conv-p15-optin'),
         invocationNum: inv,
         initialNumSteps: inv * 2,
       }, { env: ctx.env, home: ctx.root })

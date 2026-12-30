@@ -7,7 +7,7 @@ export {
   parseHookOutput, hookOutputTexts, dedupeTexts,
 } from './runtime.mjs'
 export { stripBom, errorText, expandHome, pathKey } from './runtime.mjs'
-export const VERSION = '0.1.1'
+export const VERSION = '0.2.0'
 export const HOOK_EVENTS = Object.freeze([
   'SessionStart',
   'UserPromptSubmit',

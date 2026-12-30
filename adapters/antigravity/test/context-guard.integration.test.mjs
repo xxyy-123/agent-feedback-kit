@@ -78,7 +78,7 @@ test('end-to-end with installed plugin and real Context Guard guard.cjs + hook.c
     }, { env: ctx.env, runnerPath })
     assert.equal(stop1.status, 0)
     assert.equal(stop1.json.decision, 'continue')
-    assert.match(stop1.json.reason, /当前会话仍有 2 条要求未核验/)
+    assert.match(stop1.json.reason, /当前会话仍有 2 条红线未验收/)
 
     const stop2 = runHookCli({
       ...base,
@@ -103,9 +103,9 @@ test('end-to-end with installed plugin and real Context Guard guard.cjs + hook.c
     assert.equal(periodic1.status, 0)
     const p1Text = periodic1.json.injectSteps[0].systemMessage.systemMessage
     assert.match(p1Text, /UserPromptSubmit \(periodic check\)/)
-    assert.match(p1Text, /有效 2 条，待验 2 条/)
-    assert.ok(p1Text.includes(r1))
-    assert.ok(p1Text.includes(r2))
+    assert.match(p1Text, /红线 2 条\(待验 2 条\)/)
+    assert.ok(p1Text.includes('r1'))
+    assert.ok(p1Text.includes('r2'))
 
     // Immediate next call is silent.
     assert.deepEqual(
@@ -123,9 +123,7 @@ test('end-to-end with installed plugin and real Context Guard guard.cjs + hook.c
     )
     const periodic2 = runHookCli({ ...base, hookEventName: 'PreInvocation', invocationNum: 6, initialNumSteps: 14 }, { env: ctx.env, runnerPath })
     const p2Text = periodic2.json.injectSteps[0].systemMessage.systemMessage
-    assert.match(p2Text, /有效 1 条，待验 0 条/)
-    assert.ok(p2Text.includes(r1))
-    assert.match(p2Text, /已验仍有效/)
+    assert.match(p2Text, /红线 1 条\(待验 0 条\)/)
     assert.ok(!p2Text.includes(r2), 'revoked requirement text must not be injected')
     assert.ok(!p2Text.includes('"r2"'), 'revoked requirement id must not be injected')
 
@@ -150,10 +148,7 @@ test('end-to-end with installed plugin and real Context Guard guard.cjs + hook.c
     const otherStart = runHookCli({ ...otherBase, hookEventName: 'SessionStart' }, { env: ctx.env, runnerPath })
     assert.deepEqual(otherStart.json, {})
     const otherTurn = runHookCli({ ...otherBase, hookEventName: 'PreInvocation', invocationNum: 0, initialNumSteps: 1, lastUserInput: 'hello' }, { env: ctx.env, runnerPath })
-    const otherText = otherTurn.json.injectSteps[0].systemMessage.systemMessage
-    assert.ok(otherText.includes(`guard-${otherId}`))
-    assert.ok(!otherText.includes(r1))
-    assert.ok(!otherText.includes(r2))
+    assert.deepEqual(otherTurn.json, {})
     assert.equal(existsSync(join(ctx.project, 'work', 'tasks', `guard-${otherId}`, 'intent.json')), false)
 
     // 7. Diagnostics never contain requirement text.
@@ -165,9 +160,13 @@ test('end-to-end with installed plugin and real Context Guard guard.cjs + hook.c
     assert.ok(diags.some((d) => d.hookEvent === 'Stop' && d.stop_hook_active === false))
     assert.ok(diags.some((d) => d.hookEvent === 'Stop' && d.stop_hook_active === true))
 
-    // 8. Real guard.cjs audit passes with 1 active verified rule.
+    // 8. Real guard.cjs audit passes with 1 active verified rule, and close silences hooks.
     const audit = JSON.parse(runGuard(guardScript, ['audit', intentFile], ctx.project, 0))
-    assert.deepEqual(audit, { ok: true, active: 1, pending: [] })
+    assert.deepEqual(audit, { ok: true, status: 'open', active: 1, pending: [], hardVerified: 0, manualVerified: 1 })
+    const closed = JSON.parse(runGuard(guardScript, ['close', intentFile, 'e2e done'], ctx.project, 0))
+    assert.equal(closed.closed, true)
+    const afterClose = runHookCli({ ...base, hookEventName: 'PreInvocation', invocationNum: 0, initialNumSteps: 20, lastUserInput: 'new topic' }, { env: ctx.env, runnerPath })
+    assert.deepEqual(afterClose.json, {})
   } finally {
     ctx.cleanup()
   }

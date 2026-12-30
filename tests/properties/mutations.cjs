@@ -10,9 +10,9 @@ const base = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-mutants-'))
 const scripts = 'skills/context-guard/scripts'
 const mutants = [
   ['hook.cjs', ' || state.hold)', ')', 'unexpected reminder'],
-  ['guard.cjs', "if (op === 'verify') delete state.hold", '', 'restore'],
-  ['guard.cjs', 'requirements.length > 0 && pending.length === 0', 'pending.length === 0', 'audit'],
-  ['guard.cjs', "op === 'verify' ? detail : ''", "op === 'verify' ? detail : current.evidence", 'restore']
+  ['guard.cjs', '      delete state.hold\n      state.changes.push({ op: \'verify\', id: parsed.id, mode: \'manual\', at })', '      state.changes.push({ op: \'verify\', id: parsed.id, mode: \'manual\', at })', 'restore'],
+  ['guard.cjs', 'state.status === \'open\' && requirements.length > 0 && pending.length === 0', 'state.status === \'open\' && pending.length === 0', 'audit'],
+  ['guard.cjs', '    current.evidence = \'\'', '    current.evidence = current.evidence', 'restore'],
 ]
 try {
   fs.cpSync(__dirname, path.join(base, 'tests/properties'), { recursive: true })
@@ -23,12 +23,12 @@ try {
     assert.equal(src.split(needle).length, 2, 'Update mutation site: ' + needle)
     fs.writeFileSync(dst, src.replace(needle, replacement))
     const result = spawnSync(process.execPath, ['tests/properties/check.cjs'], {
-      cwd: base, encoding: 'utf8', timeout: 60000, windowsHide: true
+      cwd: base, encoding: 'utf8', timeout: 60000, windowsHide: true,
     })
     assert.equal(result.status, 1, result.error?.message || 'Surviving mutant: ' + needle)
     assert.ok(result.stderr.includes('AssertionError') && result.stderr.includes(expected), result.stderr)
     const trace = result.stderr.split(/\r?\n/).find(line => line.startsWith('Seed '))
-    console.log(needle, '->', expected, trace || 'after init')
+    console.log(needle.split('\n')[0], '->', expected, trace || 'after init')
   }
 } finally {
   fs.rmSync(base, { recursive: true, force: true })

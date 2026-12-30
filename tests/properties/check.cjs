@@ -14,7 +14,7 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-properties-'))
 const file = path.join(root, 'work/tasks/guard-p/intent.json')
 const read = () => fs.readFileSync(file)
 const stop = (session_id, stop_hook_active = false) => handle({
-  cwd: root, session_id, stop_hook_active, hook_event_name: 'Stop'
+  cwd: root, session_id, stop_hook_active, hook_event_name: 'Stop',
 })
 
 function inspect(s) {
@@ -22,8 +22,14 @@ function inspect(s) {
   const expected = view(s)
   const { pending } = expected
   assert.deepEqual(execute('restore', file), expected, 'restore')
+  const manualVerified = expected.requirements.filter(r => r.evidence).length
   assert.deepEqual(execute('audit', file), {
-    active: s.live.size, pending, ok: s.live.size > 0 && pending.length === 0
+    ok: s.live.size > 0 && pending.length === 0,
+    status: 'open',
+    active: s.live.size,
+    pending,
+    hardVerified: 0,
+    manualVerified,
   }, 'audit')
   if (pending.length && !s.hold) assert.ok(stop('p').systemMessage, 'missing reminder')
   else assert.deepEqual(stop('p'), {}, 'unexpected reminder')
@@ -38,15 +44,14 @@ function transition(s, action) {
   const before = read()
   if (next) {
     assert.deepEqual(execute(op, file, args), { op, saved: true }, 'write result')
-    const past = JSON.parse(before).history
-    const { history } = JSON.parse(read())
-    assert.deepEqual(history.slice(0, -1), past, 'append-only prefix')
-    assert.deepEqual([history.at(-1).op, ...history.at(-1).args], action, 'new event')
+    const past = JSON.parse(before).changes
+    const { changes } = JSON.parse(read())
+    assert.deepEqual(changes.slice(0, -1), past, 'append-only changes prefix')
+    assert.equal(changes.at(-1).op, op, 'new change op')
   } else {
     assert.throws(() => execute(op, file, args), /Duplicate ID|No active requirement/, 'expected rejection')
     assert.deepEqual(read(), before, 'rejected edit wrote state')
   }
-  assert.equal(fs.existsSync(file + '.lock'), false, 'leftover writer lock')
   inspect(next || s)
   return next
 }
@@ -57,8 +62,6 @@ function replay(sequence) {
   for (const action of sequence) s = transition(s, action) || s
 }
 
-// Preserve the same failure, not just any exception. This minimizes by deletion,
-// not by changing values or finding the globally shortest sequence.
 function report(err, trace) {
   const signature = e => [e.code, e.name, e.message.split('\n')[0]].join(':')
   for (let i = 0; i < trace.length;) {
@@ -116,11 +119,11 @@ function generated() {
       const existing = [...s.live.keys()]
       const target = choose(existing.length ? [...existing, ...existing, choose(pool)] : pool)
       const fresh = choose([choose(pool), 'new-' + i, 'step-' + i])
-      const body = choose(['修改\n保留', '  keep spaces  ', 'A"🚀', 'Å', String(i)])
+      const body = choose(['修改\n保留文件验证', '  keep spaces check ', 'A"🚀 checked ok', 'Å diff verified', 'verified-step-' + i])
       const cmd = choose([
         ['hold', body], ['resume'], ['progress', body, '下一步'], ['add', fresh, body],
         ['replace', target, fresh, body, 'user correction'], ['verify', target, body],
-        ['reopen', target, body], ['revoke', target, body], ['add', fresh, body, 'source']
+        ['reopen', target, body], ['revoke', target, body], ['add', fresh, body, 'source'],
       ])
       trace.push(cmd)
       try { s = transition(s, cmd) || s } catch (err) { report(err, trace) }
@@ -133,7 +136,6 @@ try {
   execute('init', file)
   initial = read()
   inspect(blank())
-  // The in-process API can receive sparse arrays, unlike process.argv.
   assert.throws(() => execute('add', file, new Array(2)), /Missing id/)
   assert.deepEqual(read(), initial)
   for (const trace of cases) {

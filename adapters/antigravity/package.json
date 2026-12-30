@@ -1,6 +1,6 @@
 {
   "name": "antigravity-agent-feedback-kit",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Agent Feedback Kit's standalone Antigravity host adapter for native plugin packaging, authorized Context Guard hooks, and periodic requirement checks",
   "type": "module",
   "main": "hook-runner.mjs",

@@ -6,7 +6,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path'
 export const PLUGIN_NAME = 'agent-feedback-kit'
 export const DEFAULT_TIMEOUT_SEC = 10
 export const DEFAULT_MAX_OUTPUT_BYTES = 256 * 1024
-export const DEFAULT_PERIODIC_CHECK_STEPS = 15
+export const DEFAULT_PERIODIC_CHECK_STEPS = 0
 
 function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)

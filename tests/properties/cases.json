@@ -3,6 +3,6 @@
   [["add","A","one"],["add","B","two"],["replace","A","B","collision"]],
   [["add","A","one"],["revoke","A","withdrawn"],["add","A","must reject"]],
   [["add","A","one"],["hold","discussion"],["resume"]],
-  [["add","A","one"],["add","B","two"],["hold","discussion"],["verify","A","tested"]],
-  [["add","A","one"],["verify","A","tested"],["reopen","A","code changed"]]
+  [["add","A","one"],["add","B","two"],["hold","discussion"],["verify","A","unit test passed"]],
+  [["add","A","one"],["verify","A","unit test passed"],["reopen","A","code changed"]]
 ]

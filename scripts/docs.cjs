@@ -17,7 +17,7 @@ for (const doc of ['eval/MATRIX.md','docs/cli.md','docs/regression-map.md','eval
   }
   assert.equal((content.match(/^```/gm)||[]).length % 2,0,doc)
 }
-for (const name of ['context-guard','context-checkpoint','failure-review']) {
+for (const name of ['context-guard','failure-review']) {
   const text = fs.readFileSync('skills/'+name+'/SKILL.md','utf8')
   assert.ok(text.includes('name: '+name))
   assert.match(text,/^description: .+/m)

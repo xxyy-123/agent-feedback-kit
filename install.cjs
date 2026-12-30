@@ -4,7 +4,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const [host, project, ...extra] = process.argv.slice(2)
 const roots = { codex: '.agents', dsh: '.agents', claude: '.claude' }
-const names = ['failure-review', 'context-checkpoint']
+const skillsList = ['context-guard', 'failure-review']
 
 function install() {
   const preview = extra[0] === '--dry-run'
@@ -23,11 +23,11 @@ function install() {
 
   const files = ['SKILL.md', 'agents/openai.yaml']
   const pending = []
-  const selected = (host === 'codex' || host === 'dsh') ? [...names, 'context-guard'] : names
-  for (const name of selected) {
+  for (const name of skillsList) {
     const dest = path.join(skills, name)
-    const entries = name === 'context-guard' ? [...files, 'scripts/guard.cjs', 'scripts/hook.cjs']
-      : name === 'context-checkpoint' ? [...files, 'scripts/state.cjs'] : [...files, 'scripts/review.cjs']
+    const entries = name === 'context-guard'
+      ? [...files, 'scripts/guard.cjs', 'scripts/hook.cjs']
+      : [...files, 'scripts/review.cjs']
     const src = path.join(__dirname, 'skills', name)
     const exists = fs.lstatSync(dest, { throwIfNoEntry: false })
     if (exists && !exists.isDirectory()) throw Error('Conflict: ' + dest)

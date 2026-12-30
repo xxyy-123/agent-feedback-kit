@@ -54,10 +54,27 @@ function assertPeriodic(message, present) {
   assert.match(message.content[0].text, /PERIODIC_CHECK/)
 }
 
-test('default periodic requirement check fires every 15 model steps, not on every tool step', async () => {
+test('default periodic requirement check is disabled (0) and opt-in interval fires at configured steps', async () => {
   const { root, dshHome, project, hook } = setup()
   try {
     writeConfig(dshHome, hook)
+    await withDshHome(dshHome, async () => {
+      const harness = makeContext()
+      apply(harness.ctx)
+      const preStep = harness.handlers.get('agent/pre-step')[0]
+      const agent = fakeAgent('session-default-off', project)
+      await harness.handlers.get('agent/created')[0]({
+        agent, source: 'startup', signal: new AbortController().signal,
+      })
+      for (let step = 1; step <= 20; step += 1) {
+        const decision = await enter(preStep, agent, step)
+        assert.equal(decision.messages.length, 1, 'default periodicCheckSteps=0 stays silent')
+      }
+      const loaded = diagnosticLines(dshHome).find((line) => line.event === 'plugin/loaded')
+      assert.equal(loaded.periodicCheckSteps, 0)
+    })
+
+    writeConfig(dshHome, hook, { periodicCheckSteps: 15 })
     await withDshHome(dshHome, async () => {
       const harness = makeContext()
       apply(harness.ctx)
@@ -102,8 +119,6 @@ test('default periodic requirement check fires every 15 model steps, not on ever
       assertPeriodic(second.messages[1], true)
 
       const diagnostics = diagnosticLines(dshHome)
-      const loaded = diagnostics.find((line) => line.event === 'plugin/loaded')
-      assert.equal(loaded.periodicCheckSteps, 15)
       const periodic = diagnostics.filter((line) => line.phase === 'periodic')
       assert.equal(periodic.length, 2)
       for (const line of periodic) {

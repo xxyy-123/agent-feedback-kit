@@ -28,42 +28,26 @@ node test.cjs
 以下命令都在仓库根目录运行。下面这条命令在工具包的 `work/demo` 下创建一份虚构订单任务。重复执行不会覆盖已有文件。
 
 ```sh
-node skills/context-checkpoint/scripts/state.cjs init work/demo/STATE.json
+node skills/context-guard/scripts/guard.cjs save work/demo/task.json '{"goal":"翻页保留付款状态","rules":[{"id":"A1","text":"第二页仍带付款状态"},{"id":"A2","text":"窄屏可翻页"}],"rejected":[{"option":"全量下载后前端筛选","reason":"数据量太大"}],"next":"在 375px 宽度下翻页"}'
+node skills/context-guard/scripts/guard.cjs audit work/demo/task.json
 ```
 
-把生成的 JSON 替换成这份演示数据。
-
-```json
-{
-  "goal": "翻页保留付款状态",
-  "constraints": ["不改变请求协议"],
-  "decisions": ["复用已有筛选参数"],
-  "rejected": ["全量下载后前端筛选，数据量太大"],
-  "progress": "接口已验证，窄屏待测",
-  "risks": ["窄屏按钮可能被遮挡"],
-  "next": "在 375px 宽度下翻页",
-  "checks": [
-    {"id":"A1","requirement":"第二页仍带付款状态","status":"passed","evidence":"模拟数据：分页请求断言通过"},
-    {"id":"A2","requirement":"窄屏可翻页","status":"pending","evidence":""}
-  ]
-}
-```
+**第二条命令按设计会失败（退出码 1）。** 验收时优先用 `--cmd` 执行真实测试命令，完成后运行 `close` 归档：
 
 ```sh
-node skills/context-checkpoint/scripts/state.cjs check work/demo/STATE.json
-node skills/context-checkpoint/scripts/state.cjs finish work/demo/STATE.json
+node skills/context-guard/scripts/guard.cjs verify work/demo/task.json A1 --cmd "node --test" --note "分页请求断言通过"
+node skills/context-guard/scripts/guard.cjs verify work/demo/task.json A2 "375px 视口检查无横向溢出"
+node skills/context-guard/scripts/guard.cjs close work/demo/task.json "演示完成"
 ```
-
-**第二条命令按设计会失败。** 你会看到 `未完成 1 A2 pending`。记录格式正确，手机端验收仍然欠一项。此时如果只把 A2 改成 `passed`，脚本还会指出缺少证据。
 
 | 命令 | 退出码 | 含义 |
 | --- | --- | --- |
-| `check` | 0 | 记录格式有效，可以继续工作 |
-| `finish` | 1 | 仍有 pending、failed 或 blocked 项 |
-| `finish` | 0 | 所列项目均为 passed，且有非空证据 |
-| 任一命令 | 2 | 文件、格式或证据有问题 |
+| `save` | 0 | 批量建档或更新成功（超过 8 条红线给出预警） |
+| `audit` / `close` | 1 | 仍有未验收红线，拒绝通过或结项 |
+| `verify --cmd` | 2 | 验证命令非零退出，拒绝写入通过证据 |
+| `close` | 0 | 全部通过并归档至 `archive/`，后续对话 0 注入 |
 
-真实任务中，验证完再填结果。无法执行时填 `blocked` 并写明原因。脚本只核对记录，无法识别虚构证据、遗漏的原始需求或过期的测试结果。
+真实任务中，验证完再填结果；脚本拒绝“已检查 / 已完成 / 将在回复中说明”等空壳证据。
 
 ## 装进你的项目
 
@@ -73,11 +57,11 @@ Antigravity 采用[单独的插件安装器](../adapters/antigravity/README.md)�
 
 | 工具 | 安装命令 | 使用方式 |
 | --- | --- | --- |
-| [Codex](https://developers.openai.com/codex/skills/) | `node install.cjs codex ../my-project` | `$failure-review` 和 `$context-checkpoint` |
+| [Codex](https://developers.openai.com/codex/skills/) | `node install.cjs codex ../my-project` | `$context-guard` 和 `$failure-review` |
 | DeepSeek Harness（dsh） | `node install.cjs dsh ../my-project` | 使用 `/context-guard`，自动提醒需[另装插件](../adapters/dsh/README.md) |
-| [Claude Code](https://code.claude.com/docs/en/skills) | `node install.cjs claude ../my-project` | `/failure-review` 和 `/context-checkpoint` |
+| [Claude Code](https://code.claude.com/docs/en/skills) | `node install.cjs claude ../my-project` | `/context-guard` 和 `/failure-review` |
 
-安装后在目标项目新开会话。Codex 和 dsh 共用 `.agents/skills/`，Claude Code 使用 `.claude/skills/`。Codex 与 DSH 安装三个技能，Claude Code 仅安装表中的两个。安装器不启用 Hook。相同文件可重复安装，遇到内容不同的同名技能会停止。升级前先比较本地改动。
+安装后在目标项目新开会话。Codex 和 dsh 共用 `.agents/skills/`，Claude Code 使用 `.claude/skills/`，三者均安装统一的 2 个技能（`context-guard` 与 `failure-review`）。安装器不启用 Hook。相同文件可重复安装，遇到内容不同的同名技能会停止。升级前先比较本地改动。
 
 **豆包等聊天客户端**可以粘贴技能正文和脱敏后的任务摘要，请模型列出排查建议。项目没有提供豆包原生插件。没有文件或终端权限的客户端无法直接运行本地检查。
 
