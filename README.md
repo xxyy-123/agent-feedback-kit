@@ -13,7 +13,7 @@
 ![Zero Dependencies](https://img.shields.io/badge/Dependencies-0%20runtime-1f6feb)
 [![License](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
 
-[为什么需要它](#为什么需要它) · [三个 Skill 分工](#三个-skill-分工) · [30 秒离线体验](#30-秒离线体验) · [安装与宿主接入](#安装与宿主接入) · [工程设计](#工程设计) · [验证与边界](#验证与边界)
+[为什么需要它](#为什么需要它) · [两个 Skill 分工](#两个-skill-分工) · [30 秒离线体验](#30-秒离线体验) · [安装与宿主接入](#安装与宿主接入) · [工程设计](#工程设计) · [验证与边界](#验证与边界)
 
 <br />
 
@@ -26,13 +26,12 @@
 <details>
 <summary><strong>English Summary</strong> (click to expand)</summary>
 
-**Agent Feedback Kit** is a zero-runtime-dependency (Node.js 20+) toolkit of three portable agent skills plus deterministic local verification scripts:
+**Agent Feedback Kit v2** is a zero-runtime-dependency (Node.js 20+) toolkit of two focused agent skills plus deterministic local verification scripts:
 
-- **`context-guard`** (`guard.cjs` + `hook.cjs`): tracks explicit requirements across long or compacted sessions in an append-only event-sourced `intent.json` ledger, leaves interpretation of questions and changes to the model, and audits missing verification evidence before handoff.
-- **`context-checkpoint`** (`state.cjs`): saves structured cross-session snapshots (`STATE.json`) including goals, constraints, decisions, rejected approaches, risks, next steps, and evidence-gated completion checks (`init` / `check` / `finish`).
+- **`context-guard`** (`guard.cjs` + `hook.cjs`): absorbs cross-session handoffs (`goal`, `rejected`, `next`) into a single source of truth; supports 1-call batch `save`, hard `--cmd` command verification (plus hollow-evidence blocking), trigger-only low-noise hooks, and `close` archival (0 context noise once closed).
 - **`failure-review`**: guides root-cause regression debugging by reproducing with a minimal failing case first, applying a minimal fix, and shifting prevention left into types, lint, tests, or existing hooks/CI.
 
-Try it offline with no API key or `npm install`: run `node demo-guard.cjs` or `node demo.cjs`. Supports **Codex** (skills + 4 lifecycle hooks), **DeepSeek Harness / DSH** (skills + optional Cordis adapter), **Antigravity** (native plugin), and **Claude Code** (`failure-review` & `context-checkpoint`).
+Try it offline with no API key or `npm install`: run `node demo-guard.cjs` or `node demo.cjs`. Supports **Codex**, **DeepSeek Harness / DSH**, **Antigravity**, and **Claude Code**.
 
 </details>
 
@@ -42,7 +41,7 @@ Try it offline with no API key or `npm install`: run `node demo-guard.cjs` or `n
 
 ![四组首次交付及 Token 消耗](assets/matrix.svg)
 
-[120 次真实 DSH 配置迁移会话](eval/MATRIX.md) · [脱敏明细](eval/matrix-results.json) · [一次错误如何被拦截](eval/PILOT.md)
+[120 次真实 DSH 配置迁移会话](eval/MATRIX.md) · [脱敏明细](eval/matrix-results.json) · [一次错误如何被拦截](eval/PILOT.md) · [v2 → v2.1 跨会话与短任务四方对照](eval/V2-BENCHMARK.md)
 
 **最容易忽略的是必须保持不变的字段。** 例如用户要求保留 paid 和 currency、更新 limit，模型有时只记下 limit。新版可用 [coverage](CONTEXT-GUARD.md) 从原始要求另列字段名，查找漏项。字段值是否正确仍需运行项目测试。
 
@@ -68,33 +67,32 @@ Try it offline with no API key or `npm install`: run `node demo-guard.cjs` or `n
 
 ---
 
-## 三个 Skill 分工
+## 两个 Skill 分工
 
-三个 Skill 各自独立，也可以按任务阶段组合使用：
+v2 合并了原 `context-guard` 与 `context-checkpoint`，消灭“双真源”，并把三层职责切清：
+- **仓库长期铁律** → 项目根目录 `AGENTS.md`（不放进本工具）；
+- **当前这一次复杂任务的 3–8 条临时红线、已否决方案与交接** → **`context-guard`**（任务结束 `close` 归档，后续对话 0 注入）；
+- **已上线需要永久防回退的行为** → **自动化测试 / `failure-review`**（硬门禁，不靠提示词背诵）。
 
 | Skill | 什么时候用 | 解决什么问题 | 底层脚本与产物 |
 | --- | --- | --- | --- |
-| **[`context-guard`](skills/context-guard/SKILL.md)**<br /><sub>长任务需求保护</sub> | 跨多轮、易发生需求纠正或上下文压缩的复杂任务 | 把用户明确的目标、限制与后续修改拆条留档；区分追问与改口；压缩恢复时读回有效红线，交付前逐条核验。 | `guard.cjs` + `hook.cjs`<br />→ `work/tasks/guard-<会话>/intent.json` |
-| **[`context-checkpoint`](skills/context-checkpoint/SKILL.md)**<br /><sub>跨阶段检查点与交接</sub> | 跨会话交接、阶段性存档、需要结构化沉淀决策的长任务 | 把目标、约束、关键决策、**已否决方案及理由**、风险、下一步与验收清单落盘，避免新会话重踩旧坑。 | `state.cjs`<br />→ `work/tasks/<任务>/STATE.json` |
+| **[`context-guard`](skills/context-guard/SKILL.md)**<br /><sub>单次复杂任务红线守卫与交接</sub> | 跨多轮、易压缩或跨会话接力的复杂任务（3 轮内小改跳过） | `save` 一次批量建档（目标、3–8 条红线、`rejected` 已否决方案、下一步）；普通轮次只注 1 行指针，仅在压缩/新会话/交活漏验时出手；支持 `--cmd` 真跑命令验收，完工 `close` 归档至 `archive/`。 | `guard.cjs` + `hook.cjs`<br />→ `work/tasks/guard-<会话>/intent.json` |
 | **[`failure-review`](skills/failure-review/SKILL.md)**<br /><sub>错误复盘与检查左移</sub> | 用户打回实现、发现已交付功能回归或要防止同类缺陷复发 | 先定位最小反例与遗漏层，做最小根因修复，再按最低维护成本把回归检查前移到类型、Lint、单测、集成测试或现有 Hook/CI。 | [review.cjs](docs/failure-review.md) 核验修前失败、修后通过和套件覆盖 |
 
 ```mermaid
 flowchart LR
-  U["收到复杂任务 /<br/>追问 / 改口"] --> CG["context-guard<br/>事件账本 intent.json"]
-  CG -->|"跨会话交接"| CC["context-checkpoint<br/>结构化快照 STATE.json"]
-  CG -->|"交付前核验"| AUD["guard.cjs audit /<br/>state.cjs finish<br/>有漏项返回退出码 1"]
-  CC --> AUD
-  AUD -->|"打回 / 发现回归"| FR["failure-review<br/>修前失败 → 修后通过 → 套件覆盖"]
-  FR -.->|"补测试 / Hook 并更新证据"| AUD
+  U["复杂任务 / 追问 / 改口"] --> CG["context-guard v2<br/>唯一任务账本 intent.json"]
+  CG -->|"压缩 / 跨会话恢复"| REC["SessionStart 恢复<br/>红线 + 已否决方案 + 下一步"]
+  CG -->|"交付前硬核验"| VER["verify --cmd / audit<br/>退出码非 0 拒绝写入"]
+  VER -->|"全部通过"| CLS["close 归档至 archive/<br/>后续对话 0 注入"]
+  VER -->|"发现回归 / 打回"| FR["failure-review<br/>修前失败 → 修后通过 → 套件覆盖"]
+  FR -.->|"绑定收据 verify-review"| VER
 ```
 
-> **`failure-review` 实际怎么工作？**
-> 例如翻页到第 2 页丢失了付款筛选条件被你打回：① 先在原实现上补一条会失败的最小回归用例，确认不是环境误报；② 做最小根因修复，不靠削弱断言或跳过检查蒙混通过；③ 按最低维护成本把防线左移（优先类型/静态检查 → 单测/集成测试 → 现有 Hook/CI，而不是随手往 `AGENTS.md` 堆文字规矩）。
-
-> **怎么选 `context-guard` 和 `context-checkpoint`？**
-> - **同一条长对话里需求反复微调、怕压缩后忘红线**：优先用 **`context-guard`**（支持 Codex、DSH 与 Antigravity 自动提醒）。
-> - **需要跨会话交接、把“已否决方案 / 决策理由 / 风险清单”完整交给下一个人或下一次会话**：用 **`context-checkpoint`**。
-> - **两者可配合 `failure-review`**：一旦交付被打回，复盘修完后顺手更新当前任务的验收证据。
+> **明确不适用场景（直接不用本工具）**：
+> 1. 3 轮内能改完的小改动或普通问答（强模型裸跑已 100% 通过，建档只增开销）；
+> 2. 整个仓库长期不变的规矩（应写进精简 `AGENTS.md`）；
+> 3. 已交付需永久防回退的功能行为（应写成自动化测试，并在 `close` 结项后移出任务红线）。
 
 ---
 
@@ -147,10 +145,10 @@ node bin/afk.cjs doctor --host codex
 
 | 宿主工具 | 可安装的 Skills | 自动生命周期 Hook | 安装方式 |
 | --- | --- | --- | --- |
-| **[Codex](https://developers.openai.com/codex/skills/)** | 全部 3 个（项目安装）/ 仅 `context-guard`（个人 Hook 安装） | 原生支持（`UserPromptSubmit` / `PreCompact` / `SessionStart` / `Stop`） | `node guard-setup.cjs`（个人）或 `node install.cjs codex <项目>` |
-| **DeepSeek Harness (DSH)** | 全部 3 个 | 可选独立 Cordis 适配器（支持原生压缩恢复 + 每 15 步周期兜底） | `node install.cjs dsh <项目>` + [DSH 适配器指南](adapters/dsh/README.md) |
-| **Antigravity** | 全部 3 个 | 每轮首次、周期性核对和 Stop，无原生压缩事件 | [插件安装](adapters/antigravity/README.md) |
-| **[Claude Code](https://code.claude.com/docs/en/skills)** | 2 个（`failure-review` / `context-checkpoint`） | —（按需手动调用 Skill） | `node install.cjs claude <项目>` |
+| **[Codex](https://developers.openai.com/codex/skills/)** | 全部 2 个（`context-guard` / `failure-review`） | 原生支持（`UserPromptSubmit` / `PreCompact` / `SessionStart` / `Stop`） | `node guard-setup.cjs`（个人）或 `node install.cjs codex <项目>` |
+| **DeepSeek Harness (DSH)** | 全部 2 个 | 可选独立 Cordis 适配器（支持原生压缩恢复，默认关闭周期打断） | `node install.cjs dsh <项目>` + [DSH 适配器指南](adapters/dsh/README.md) |
+| **Antigravity** | 全部 2 个 | 触发式轻量指针、Stop 漏验检查，默认关闭周期打断 | [插件安装](adapters/antigravity/README.md) |
+| **[Claude Code](https://code.claude.com/docs/en/skills)** | 全部 2 个（`context-guard` / `failure-review`） | —（按需手动调用 Skill） | `node install.cjs claude <项目>` |
 | **通用聊天客户端** | 手动粘贴 `SKILL.md` 正文与脱敏任务摘要 | — | 无需安装脚本 |
 
 > 所有安装命令均在 `agent-feedback-kit` 仓库根目录执行：`install.cjs` 遇到内容不同的同名技能会拒绝覆盖（相同文件可重复运行），`guard-setup.cjs` 检测到已有个人 `hooks.json` 或同名技能就会停止退出，不会静默改动原有配置。
@@ -180,14 +178,14 @@ node guard-setup.cjs
 将 `../my-project` 替换为已存在的业务项目根目录，可先追加 `--dry-run` 预览写入文件清单：
 
 ```sh
-# Codex（安装全部 3 个 Skill 到 .agents/skills/，不写入 Hook）
+# Codex（安装全部 2 个 Skill 到 .agents/skills/，不写入 Hook）
 node install.cjs codex ../my-project --dry-run
 node install.cjs codex ../my-project
 
-# DeepSeek Harness（安装全部 3 个 Skill 到 .agents/skills/）
+# DeepSeek Harness（安装全部 2 个 Skill 到 .agents/skills/）
 node install.cjs dsh ../my-project
 
-# Claude Code（安装 failure-review 与 context-checkpoint 到 .claude/skills/）
+# Claude Code（安装全部 2 个 Skill 到 .claude/skills/）
 node install.cjs claude ../my-project
 ```
 
@@ -195,7 +193,7 @@ node install.cjs claude ../my-project
 
 - **Codex**：`$context-guard 请保存本任务的原始目标和限制，后续只替换明确修改的条目，交付前逐条核验。`
 - **DSH**：`/context-guard 请记住，禁止修改数据库结构，交付时给出验证依据。`
-- **Claude Code**：`/failure-review` 或 `/context-checkpoint`
+- **Claude Code**：`/context-guard` 或 `/failure-review`
 
 ### 3. DeepSeek Harness 自动提醒插件（可选）
 
@@ -239,29 +237,20 @@ node install.cjs claude ../my-project
 <details>
 <summary><strong>CLI 速查与全量本地自检命令</strong></summary>
 
-**Context Guard (`skills/context-guard/scripts/guard.cjs`)**
+**Context Guard v2.1 (`skills/context-guard/scripts/guard.cjs`)**
 
 ```sh
-node skills/context-guard/scripts/guard.cjs init <FILE>
-node skills/context-guard/scripts/guard.cjs add <FILE> <id> <text> [source]
-node skills/context-guard/scripts/guard.cjs replace <FILE> <oldId> <newId> <text> [source]
-node skills/context-guard/scripts/guard.cjs revoke <FILE> <id> <reason>
-node skills/context-guard/scripts/guard.cjs verify <FILE> <id> <evidence>
-node skills/context-guard/scripts/guard.cjs reopen <FILE> <id> <reason>
-node skills/context-guard/scripts/guard.cjs progress <FILE> <text> <next>
-node skills/context-guard/scripts/guard.cjs hold <FILE> <reason>
-node skills/context-guard/scripts/guard.cjs resume <FILE>
+# 1. 开局 1 次批量建档（跨会话交接推荐 work/tasks/<任务名>/task.json，新会话自动发现唯一未结项任务）
+node skills/context-guard/scripts/guard.cjs save <FILE> '{"goal":"...","rules":[{"id":"R1","text":"..."},{"id":"R2","text":"..."}],"rejected":[{"option":"...","reason":"..."}],"next":"...","hold":"..."}'
+# 2. 中途变更 1 次提交（replace / revoke / rejected / progress / next / hold）
+node skills/context-guard/scripts/guard.cjs save <FILE> '{"replace":[{"oldId":"R2","newId":"R3","text":"..."}],"revoke":[{"id":"R4","reason":"..."}],"rejected":[{"option":"...","reason":"..."}],"next":"..."}'
+# 3. 批量硬验收（或直接用 close --cmd 一步验收并归档）
+node skills/context-guard/scripts/guard.cjs verify <FILE> R1,R3 --cmd "<command>" [--note "<note>"]
+node skills/context-guard/scripts/guard.cjs verify <FILE> --all --cmd "<command>" [--note "<note>"]
+node skills/context-guard/scripts/guard.cjs close <FILE> "<reason>" --cmd "<command>" [--note "<note>"]
 node skills/context-guard/scripts/guard.cjs restore <FILE>
 node skills/context-guard/scripts/guard.cjs audit <FILE>
 ```
-
-**Context Checkpoint (`skills/context-checkpoint/scripts/state.cjs`)**
-
-| 命令 | 退出码 `0` | 退出码 `1` | 退出码 `2` |
-| --- | --- | --- | --- |
-| `init <file>` | 创建模板成功 | — | 文件已存在或路径异常 |
-| `check <file>` | JSON 结构与字段合法 | — | 缺少必填项、重复 ID 或证据缺失 |
-| `finish <file>` | 全部验收项 `passed` 且证据非空 | 仍有 `pending` / `failed` / `blocked` 项 | 文件、格式或证据异常 |
 
 **首次验收通过率统计 (`feedback.cjs`)**
 
@@ -316,8 +305,7 @@ node eval/summary.cjs
 
 | 文档 / 目录 | 说明 |
 | --- | --- |
-| [`skills/context-guard/`](skills/context-guard/SKILL.md) | 长任务需求追踪 Skill、事件账本 `guard.cjs` 与生命周期 `hook.cjs` |
-| [`skills/context-checkpoint/`](skills/context-checkpoint/SKILL.md) | 跨阶段任务检查点 Skill 与 `state.cjs` 校验脚本 |
+| [`skills/context-guard/`](skills/context-guard/SKILL.md) | 统一任务红线与交接 Skill、`guard.cjs` v2 与触发式低噪声 `hook.cjs` |
 | [`skills/failure-review/`](skills/failure-review/SKILL.md) | 错误复盘与检查左移 Skill |
 | [`CONTEXT-GUARD.md`](CONTEXT-GUARD.md) | Context Guard 启用、日常用法与停用手册 |
 | [`docs/usage.md`](docs/usage.md) | 检查点、旧版 Codex Hook、更新卸载与首次验收统计指南 |

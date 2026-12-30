@@ -30,7 +30,7 @@ test('installPlugin installs native plugin bundle with relative paths and no har
     assert.equal(existsSync(join(installed.pluginDir, 'adapter', 'hook-runner.mjs')), true)
     assert.equal(existsSync(join(installed.pluginDir, 'skills', 'context-guard', 'scripts', 'guard.cjs')), true)
     assert.equal(existsSync(join(installed.pluginDir, 'skills', 'context-guard', 'scripts', 'hook.cjs')), true)
-    assert.equal(existsSync(join(installed.pluginDir, 'skills', 'context-checkpoint', 'scripts', 'state.cjs')), true)
+    assert.equal(existsSync(join(installed.pluginDir, 'skills', 'context-checkpoint')), false)
     assert.equal(existsSync(join(installed.pluginDir, 'skills', 'failure-review', 'SKILL.md')), true)
 
     assert.ok(existsSync(join(installed.pluginDir, 'skills/failure-review/scripts/review.cjs')))
@@ -47,7 +47,7 @@ test('installPlugin installs native plugin bundle with relative paths and no har
     // Config stores relative path with forward slashes.
     const cfg = JSON.parse(readFileSync(join(ctx.antigravityHome, 'agent-feedback-kit.json'), 'utf8'))
     assert.equal(cfg.enabled, true)
-    assert.equal(cfg.periodicCheckSteps, 15)
+    assert.equal(cfg.periodicCheckSteps, 0)
     assert.deepEqual(cfg.authorizedScripts, ['plugins/agent-feedback-kit/skills/context-guard/scripts/hook.cjs'])
 
     // Custom periodicCheckSteps is preserved across --force reinstall.
@@ -97,6 +97,8 @@ test('project install, hook, setup and purge stay isolated from global settings'
     assert.equal(readFileSync(globalFile, 'utf8'), original)
     assert.equal(JSON.parse(readFileSync(localFile)).authorizedScripts.length, 1)
     const command = JSON.parse(readFileSync(join(pluginDir, 'hooks.json')))['agent-feedback-kit'].PreInvocation[0].command
+    const guardScript = join(pluginDir, 'skills', 'context-guard', 'scripts', 'guard.cjs')
+    const taskFile = join(ctx.project, 'work', 'tasks', 'guard-local', 'intent.json')
     const invoke = () => {
       const result = spawnSync(process.execPath, command.split(' ').slice(1), {
         cwd: pluginDir, env: { ...ctx.env, ANTIGRAVITY_AFK_CONFIG: globalFile }, encoding: 'utf8',
@@ -105,6 +107,10 @@ test('project install, hook, setup and purge stay isolated from global settings'
       assert.equal(result.status, 0, result.stderr)
       return JSON.parse(result.stdout)
     }
+    // Silent before a task exists.
+    assert.deepEqual(invoke(), {})
+    // Active once a task is created.
+    spawnSync(process.execPath, [guardScript, 'save', taskFile, JSON.stringify({ goal: 'local check', rules: [{ id: 'L1', text: 'keep local config' }] })], { cwd: ctx.project, encoding: 'utf8' })
     assert.ok(invoke().injectSteps.length)
     const setup = spawnSync(process.execPath, ['bin/setup.mjs', '--project', ctx.project, '--disable'], {
       cwd: ADAPTER_ROOT, env: ctx.env, encoding: 'utf8',
@@ -137,6 +143,9 @@ test('installed hook runs through a directory alias', () => {
     const { pluginDir } = installPlugin({ env: ctx.env })
     const alias = join(ctx.root, 'plugin alias')
     symlinkSync(pluginDir, alias, process.platform === 'win32' ? 'junction' : 'dir')
+    const guardScript = join(pluginDir, 'skills', 'context-guard', 'scripts', 'guard.cjs')
+    const taskFile = join(ctx.project, 'work', 'tasks', 'guard-alias', 'intent.json')
+    spawnSync(process.execPath, [guardScript, 'save', taskFile, JSON.stringify({ goal: 'alias check', rules: [{ id: 'A1', text: 'run through alias' }] })], { cwd: ctx.project, encoding: 'utf8' })
     const result = spawnSync(process.execPath, [join(alias, 'adapter', 'hook-runner.mjs')], {
       env: ctx.env, encoding: 'utf8',
       input: JSON.stringify({ conversationId: 'alias', hookEventName: 'PreInvocation', invocationNum: 0, cwd: ctx.project }),

@@ -20,12 +20,12 @@ const repoRoot = resolve(adapterRoot, '..', '..')
 const USAGE = `Usage: node bin/install.mjs [options]
 
 Installs Agent Feedback Kit as a native Antigravity plugin (plugin.json,
-hooks.json, adapter runtime, and the 3 portable skills) and configures
+hooks.json, adapter runtime, and the 2 portable skills) and configures
 <antigravity-home>/agent-feedback-kit.json.
 
   --antigravity-home <dir>    Global Antigravity config dir (default: $ANTIGRAVITY_HOME or ~/.gemini/config)
   --project <dir>             Install into <project>/.agents/plugins/agent-feedback-kit instead of global
-  --periodic-steps <int>      Periodic check interval in model calls (default: 15, 0 disables)
+  --periodic-steps <int>      Periodic check interval in model calls (default: 0, disabled)
   --skip-setup                Install plugin files only without writing agent-feedback-kit.json
   --force                     Overwrite existing files in the target plugin directory
   --dry-run                   Print planned files without writing anything
@@ -33,7 +33,6 @@ hooks.json, adapter runtime, and the 3 portable skills) and configures
 
 const SKILL_FILES = [
   ['context-guard', ['SKILL.md', 'agents/openai.yaml', 'scripts/guard.cjs', 'scripts/hook.cjs']],
-  ['context-checkpoint', ['SKILL.md', 'agents/openai.yaml', 'scripts/state.cjs']],
   ['failure-review', ['SKILL.md', 'agents/openai.yaml', 'scripts/review.cjs']],
 ]
 
@@ -53,8 +52,7 @@ export function buildPluginManifest() {
       url: 'https://github.com/xxyy-123/agent-feedback-kit',
     },
     suggestedPrompts: [
-      'Use context-guard to track the requirements and constraints for this task and verify them before finishing',
-      'Use context-checkpoint to write a verifiable handoff checkpoint for the current task',
+      'Use context-guard to save task redlines and rejected options, verify with --cmd before finishing, and close/archive when done',
       'Use failure-review to analyze what went wrong and record a regression prevention takeaway',
     ],
   }

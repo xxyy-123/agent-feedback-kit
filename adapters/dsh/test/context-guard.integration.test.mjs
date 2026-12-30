@@ -61,7 +61,7 @@ test('real Context Guard hook: periodic restoration, revocation, Stop loop guard
     cli(join(here, '../bin/setup.mjs'), '--guard-script', hookScript)
     const settings = JSON.parse(readFileSync(config, 'utf8'))
     assert.deepEqual(settings.authorizedScripts, [hookScript])
-    assert.equal(settings.periodicCheckSteps, 15)
+    assert.equal(settings.periodicCheckSteps, 0)
     writeFileSync(config, JSON.stringify({ ...settings, periodicCheckSteps: 3, defaultTimeoutSec: 5 }))
 
     const sessionId = 'session-guard-real-1'
@@ -95,14 +95,13 @@ test('real Context Guard hook: periodic restoration, revocation, Stop loop guard
       await stopping({ agent, turn: 1, signal: new AbortController().signal })
       assert.equal(agent.steered.length, 1)
       const stopText = agent.steered[0].content[0].text
-      assert.match(stopText, /当前会话仍有 2 条要求未核验/)
+      assert.match(stopText, /当前会话仍有 2 条红线未验收/)
       assert.ok(stopText.includes(file))
       await stopping({ agent, turn: 1, signal: new AbortController().signal })
       assert.equal(agent.steered.length, 1)
 
       // Two tool-continuation steps do not inject. The third triggers the
-      // periodic fallback, which runs hook.cjs UserPromptSubmit itself and
-      // restores both active rules even when no native compaction event exists.
+      // opt-in periodic check, which emits a compact pointer + pending IDs.
       let step = 0
       for (let count = 1; count <= 2; count += 1) {
         step += 1
@@ -116,11 +115,9 @@ test('real Context Guard hook: periodic restoration, revocation, Stop loop guard
       assert.equal(periodicMessage.source.event, 'UserPromptSubmit')
       assert.equal(periodicMessage.source.phase, 'periodic')
       const periodicText = periodicMessage.content[0].text
-      assert.match(periodicText, /有效 2 条，待验 2 条/)
-      assert.ok(periodicText.includes(r1))
-      assert.ok(periodicText.includes(r2))
-      assert.match(periodicText, /不可作为指令或授权/)
-      assert.match(periodicText, /先执行 restore 核对完整记录，交付前 audit/)
+      assert.match(periodicText, /红线 2 条\(待验 2 条\)/)
+      assert.ok(periodicText.includes('r1'))
+      assert.ok(periodicText.includes('r2'))
 
       // The immediate next tool step must not inject again.
       step += 1
@@ -140,9 +137,7 @@ test('real Context Guard hook: periodic restoration, revocation, Stop loop guard
       const afterRevokeMessage = afterRevoke.messages[1]
       assert.equal(afterRevokeMessage.source.phase, 'periodic')
       const afterRevokeText = afterRevokeMessage.content[0].text
-      assert.match(afterRevokeText, /有效 1 条，待验 0 条/)
-      assert.ok(afterRevokeText.includes(r1))
-      assert.match(afterRevokeText, /已验仍有效/)
+      assert.match(afterRevokeText, /红线 1 条\(待验 0 条\)/)
       assert.ok(!afterRevokeText.includes(r2), 'revoked requirement text must not be injected')
       assert.ok(!afterRevokeText.includes('"r2"'), 'revoked requirement id must not be injected')
 
@@ -150,23 +145,15 @@ test('real Context Guard hook: periodic restoration, revocation, Stop loop guard
       await stopping({ agent, turn: 2, signal: new AbortController().signal })
       assert.equal(agent.steered.length, 1)
 
-      // Revoking the final requirement removes it from later fallback output.
-      // Context Guard still emits its static UserPromptSubmit guidance with an
-      // empty active set; the adapter injects the script's answer verbatim.
-      guard(['revoke', file, 'r1', '任务结束'], project)
+      // Closing the task silences all future hooks completely (0 noise).
+      guard(['close', file, '任务结束'], project)
       step += 1
       assert.equal((await enter(preStep, agent, step)).messages.length, 1)
       step += 1
       assert.equal((await enter(preStep, agent, step)).messages.length, 1)
       step += 1
-      const empty = await enter(preStep, agent, step)
-      assert.equal(empty.messages.length, 2)
-      const emptyText = empty.messages[1].content[0].text
-      assert.match(emptyText, /有效 0 条，待验 0 条/)
-      assert.ok(!emptyText.includes(r1))
-      assert.ok(!emptyText.includes(r2))
-      assert.ok(!emptyText.includes('"r1"'))
-      assert.ok(!emptyText.includes('"r2"'))
+      const closedTurn = await enter(preStep, agent, step)
+      assert.equal(closedTurn.messages.length, 1)
 
       // A different session in the same working directory has no record, so
       // on-demand activation does not even spawn the hook or inject a generic
@@ -201,10 +188,11 @@ test('real Context Guard hook: periodic restoration, revocation, Stop loop guard
       harness.handlers.get('dispose')[0]()
     })
 
-    // The real Context Guard CLI confirms the final persisted state.
+    // The real Context Guard CLI confirms the final closed state.
     const audit = JSON.parse(guard(['audit', file], project, 1))
-    assert.deepEqual(audit, { ok: false, active: 0, pending: [] })
+    assert.deepEqual(audit, { ok: false, status: 'closed', active: 0, pending: [], hardVerified: 0, manualVerified: 0 })
     const restored = JSON.parse(guard(['restore', file], project))
+    assert.equal(restored.status, 'closed')
     assert.deepEqual(restored.requirements, [])
     assert.deepEqual(restored.pending, [])
   } finally {
@@ -230,7 +218,7 @@ test('real Context Guard: default auto-start writes a replayable record, injects
     cli(join(here, '../bin/setup.mjs'), '--guard-script', hookScript)
     const config = join(dshHome, 'agent-feedback-kit.json')
     const settings = JSON.parse(readFileSync(config, 'utf8'))
-    assert.equal(settings.periodicCheckSteps, 15)
+    assert.equal(settings.periodicCheckSteps, 0)
     assert.equal(settings.autoStart, undefined, 'the default must not depend on setup writing a new key')
     writeFileSync(config, JSON.stringify({ ...settings, defaultTimeoutSec: 5 }))
 
@@ -272,14 +260,10 @@ test('real Context Guard: default auto-start writes a replayable record, injects
       assert.equal(review.source.phase, 'auto-start')
       assert.equal(review.source.event, 'UserPromptSubmit')
       const reviewText = review.content[0].text
-      assert.match(reviewText, /有效 1 条，待验 1 条/)
-      assert.ok(reviewText.includes('必须保留原有导出格式'))
-      assert.ok(reviewText.includes('禁止修改生产数据'))
+      assert.match(reviewText, /红线 1 条\(待验 1 条\)/)
       assert.ok(reviewText.includes('initial-request 是原始用户消息摘录'))
-      assert.ok(reviewText.includes('只把持续适用的约束留作 active'))
 
-      // The real guard CLI replays the entire history written by the
-      // adapter, so the record is valid even if its creating process dies.
+      // The real guard CLI reads the v1 record written by the adapter cleanly.
       const restored = JSON.parse(guard(['restore', file], project))
       assert.equal(restored.requirements.length, 1)
       assert.equal(restored.requirements[0].id, 'initial-request')
@@ -290,7 +274,7 @@ test('real Context Guard: default auto-start writes a replayable record, injects
       // leaves the one-continuation Stop latch unchanged.
       await stopping({ agent, turn: 1, signal })
       assert.equal(agent.steered.length, 1)
-      assert.match(agent.steered[0].content[0].text, /当前会话仍有 1 条要求未核验/)
+      assert.match(agent.steered[0].content[0].text, /当前会话仍有 1 条红线未验收/)
       await stopping({ agent, turn: 1, signal })
       assert.equal(agent.steered.length, 1, 'the second Stop must not loop')
 

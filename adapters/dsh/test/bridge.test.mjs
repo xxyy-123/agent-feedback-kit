@@ -70,7 +70,7 @@ test('resolveSettings uses only DSH-owned config and defaults to no executable s
     assert.equal(base.enabled, true)
     assert.deepEqual(base.authorizedScripts, [])
     assert.equal(base.periodicCheckSteps, DEFAULT_PERIODIC_CHECK_STEPS)
-    assert.equal(base.periodicCheckSteps, 15)
+    assert.equal(base.periodicCheckSteps, 0)
     assert.equal(base.requireGuardState, true)
     assert.equal(base.autoStart, true)
     assert.equal(base.defaultTimeoutSec, 10)
@@ -123,7 +123,7 @@ test('resolveSettings uses only DSH-owned config and defaults to no executable s
     assert.equal(broken.configProblems.length, 1)
     assert.equal(broken.enabled, true)
     assert.deepEqual(broken.authorizedScripts, [])
-    assert.equal(broken.periodicCheckSteps, 15)
+    assert.equal(broken.periodicCheckSteps, 0)
 
     const tildeHome = resolveSettings({ env: { DSH_HOME: '~/custom-dsh' }, home })
     assert.equal(tildeHome.configFile, join(home, 'custom-dsh', 'agent-feedback-kit.json'))

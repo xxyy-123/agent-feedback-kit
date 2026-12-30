@@ -105,7 +105,7 @@ export function configure({ dshHome = process.env.DSH_HOME?.trim() || join(homed
   const migrated = settings.hooksFile !== undefined
   if (migrated) delete settings.hooksFile
   settings.enabled ??= true
-  settings.periodicCheckSteps ??= 15
+  settings.periodicCheckSteps ??= 0
   settings.requireGuardState ??= true
   settings.authorizedScripts = authorized
 
