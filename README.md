@@ -41,7 +41,7 @@ Try it offline with no API key or `npm install`: run `node demo-guard.cjs` or `n
 
 ![四组首次交付及 Token 消耗](assets/matrix.svg)
 
-[120 次真实 DSH 配置迁移会话](eval/MATRIX.md) · [脱敏明细](eval/matrix-results.json) · [一次错误如何被拦截](eval/PILOT.md)
+[120 次真实 DSH 配置迁移会话](eval/MATRIX.md) · [脱敏明细](eval/matrix-results.json) · [一次错误如何被拦截](eval/PILOT.md) · [v2 → v2.1 跨会话与短任务四方对照](eval/V2-BENCHMARK.md)
 
 **最容易忽略的是必须保持不变的字段。** 例如用户要求保留 paid 和 currency、更新 limit，模型有时只记下 limit。新版可用 [coverage](CONTEXT-GUARD.md) 从原始要求另列字段名，查找漏项。字段值是否正确仍需运行项目测试。
 
