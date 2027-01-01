@@ -21,7 +21,13 @@ function inspect(s) {
   const before = read()
   const expected = view(s)
   const { pending } = expected
-  assert.deepEqual(execute('restore', file), expected, 'restore')
+  const restored = execute('restore', file)
+  for (const rule of restored.requirements) {
+    if (rule.evidence) assert.match(rule.binding || '', /^[a-f0-9]{64}$/, 'restore evidence binding')
+    else assert.equal(rule.binding, undefined, 'restore unexpected binding')
+    delete rule.binding
+  }
+  assert.deepEqual(restored, expected, 'restore')
   const manualVerified = expected.requirements.filter(r => r.evidence).length
   assert.deepEqual(execute('audit', file), {
     ok: s.live.size > 0 && pending.length === 0,

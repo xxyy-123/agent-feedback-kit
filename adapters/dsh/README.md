@@ -5,12 +5,15 @@
 需求存储、新增、替换、撤销、核验、恢复和审计仍由 Context Guard 自己完成，本适配器不维护
 第二份任务状态。
 
-适配器 **0.4.1** 默认让 Context Guard 在真正的多步骤任务中**自动启动，并按需运行**：当前根会话
-尚无记录时，适配器在内存中累计已准入的真实用户提示；之后任一真实用户轮次若在同一 turn 中
+适配器 **0.4.2** 优先读取当前会话的 `guard-<session_id>/intent.json`。没有会话记录时，
+根会话会在首次模型调用前查找 `work/tasks/<name>/task.json`。唯一未结项任务会通过
+已授权的 Context Guard 脚本恢复。多个候选只提示任务名，等待明确目标，不会新建重复记录。
+
+没有上述记录时，适配器在内存中累计已准入的真实用户提示。之后任一真实用户轮次若在同一 turn 中
 又连续进入两次没有新用户输入的模型步骤（通常是两次工具调用之后），就用按轮次保留的原始
 提示创建该会话的标准 `work/tasks/guard-<session_id>/intent.json`，并由真实
 `UserPromptSubmit` Hook 做一次首次核对。每轮只调用一次工具的逐步澄清可跨轮累计，纯文本
-一问一答本身不建档；已有记录后的每轮核对、15 步兜底、压缩恢复和 Stop 防循环保持不变。
+一问一答本身不建档。已有记录后的每轮核对、可选周期兜底、压缩恢复和 Stop 防循环仍然生效。
 
 ## 组件与边界
 
@@ -90,17 +93,17 @@
   "authorizedScripts": [
     "skills/context-guard/scripts/hook.cjs"
   ],
-  "periodicCheckSteps": 15
+  "periodicCheckSteps": 0
 }
 ```
 
 | 字段 | 默认值 | 含义 |
 | --- | --- | --- |
 | `enabled` | `true` | `false` 时所有生命周期处理器直接跳过；配置在事件上重读。 |
-| `requireGuardState` | `true` | 仅当**当前 agent 会话**已有 `work/tasks/guard-<session_id>/intent.json` 时才启动 Hook；`false` 恢复 0.2.x 的始终运行行为。非布尔值会记配置问题并回退到 `true`。在默认 `autoStart: true` 下，多步骤根任务会自动创建这个记录，见下文。 |
-| `autoStart` | `true` | 自动启动兜底。`requireGuardState: true`、至少一个授权脚本实际存在且当前根会话尚无记录时，在当前会话内存中累计已准入的真实用户提示；之后任一真实用户轮次的同一 turn 若连续进入两次没有新用户输入的模型步骤（通常是两次工具调用之后），用**按轮次保留的原始提示文本**建立首批标准 Context Guard 记录，随后仅运行一次真实 `UserPromptSubmit` 核对。每轮一个工具续步的澄清可累计，纯一问一答本身不建档；别的 turn 或后台步骤不能消费旧候选。设为 `false` 恢复 0.3.x 的“必须已有记录，或由模型/用户手动建档”模式，并关闭这些提示的自动内存累计。非布尔值记配置问题并回退到 `true`。 |
+| `requireGuardState` | `true` | 检测当前会话记录和命名交接任务。多个交接任务只触发启动时的选择提示。`false` 恢复 0.2.x 的始终运行行为。非布尔值记配置问题并回退到 `true`。 |
+| `autoStart` | `true` | 自动启动兜底。`requireGuardState: true`、至少一个授权脚本实际存在且当前根会话没有可用记录或交接候选时，在当前会话内存中累计已准入的真实用户提示；之后任一真实用户轮次的同一 turn 若连续进入两次没有新用户输入的模型步骤（通常是两次工具调用之后），用**按轮次保留的原始提示文本**建立首批标准 Context Guard 记录，随后仅运行一次真实 `UserPromptSubmit` 核对。每轮一个工具续步的澄清可累计，纯一问一答本身不建档；别的 turn 或后台步骤不能消费旧候选。设为 `false` 恢复 0.3.x 的“必须已有记录，或由模型/用户手动建档”模式，并关闭这些提示的自动内存累计。非布尔值记配置问题并回退到 `true`。 |
 | `authorizedScripts` | `[]` | 显式授权的 JS 脚本路径数组。`~` 展开到用户目录；相对路径相对配置文件所在目录解析；Windows 比较不区分大小写并去重。 |
-| `periodicCheckSteps` | `15` | 周期兜底核对间隔（模型步骤）；`0` 关闭兜底。必须是整数，否则忽略并记配置问题。 |
+| `periodicCheckSteps` | `0` | 可选的周期兜底间隔，以模型步骤计。`0` 关闭兜底。必须是整数，否则忽略并记配置问题。 |
 | `defaultTimeoutSec` | `10` | 每次脚本运行的墙钟超时秒数，超时会终止子进程树；必须为有限正数。 |
 | `maxOutputBytes` | `262144`（256 KiB） | stdout 上限；超出即视为该脚本本次失败并丢弃其输出。stderr 最多收 64 KiB，仅诊断不注入。 |
 | `diagnostics` | `true` | 是否追加 JSONL 诊断。 |
@@ -117,8 +120,13 @@ DSH 的会话通常会长期复用，而旧的 DSH 适配器会在每个真实�
 
 - 每个接管范围明确的根会话先看自己的真实记录。已有记录时走 0.3.x 的按需路径：每个真实用户输入
   核对一次，每 `periodicCheckSteps` 个模型步骤兜底一次，原生压缩恢复，Stop 最多续行一次。
-  适配器只读取记录路径与文件元数据（判定代际），不解析其中的需求；已有记录的需求内容始终由
-  Context Guard 管理。另一会话的 id 不同，不能借当前会话的记录启用。
+  适配器用文件元数据判定记录代际，不会读取其他会话的私有 `intent.json`。
+- 没有私有记录时，宿主检查命名交接文件的版本、状态及归档一致性。损坏或缺失的关闭回执
+  交给已授权的 Hook 复核。目录链接、文件链接及 `guard-*` 子目录不参与命名任务发现。
+  选定任务后，宿主向 Hook 传入绝对路径 `handoff_file`，脚本会独立核对路径及记录有效性。
+  同一 agent 在后续用户轮次、压缩、周期核验和 Stop 沿用该路径。如果文件被删除或正常关闭，
+  本 agent 静默，不会改接其他任务。新建会话可重新发现。只有实际出现本会话私有记录时，
+  才优先使用该记录。跨会话共享只适用于显式命名的交接任务。
 - 默认 `autoStart: true` 仅在没有记录、`enabled`、`requireGuardState`、至少一个授权脚本路径
   实际指向文件且事件来自根会话（不是 `subagent`/子代理）时启用。所有已准入的真实
   用户提示会在当前会话的适配器内存中按接收顺序累计，**不摘录、不摘要、不改写到其他文件**；
@@ -210,7 +218,7 @@ DSH 的会话通常会长期复用，而旧的 DSH 适配器会在每个真实�
 
 - 仅当某次 `agent/pre-step` 的 `enter` 决策成功、没有真实用户消息、没有待投递的原生压缩恢复时，
   `modelSteps` 才加 1；因此不会按每个工具调用都重复核对。
-- 达到 `periodicCheckSteps`（默认 **15**，实验性默认值）时，在本次进入决策里用
+- 设置正整数并达到 `periodicCheckSteps` 时（默认关闭），在本次进入决策里用
   `hook_event_name: "UserPromptSubmit"` 再调用一次已授权的真实 Context Guard `hook.cjs`；
   输出以 `phase: "periodic"` 注入，然后计数归零。即使脚本失败/超时/无输出，计数也归零，等待下
   一个间隔，不在失败时重试。
@@ -235,8 +243,8 @@ DSH 的会话通常会长期复用，而旧的 DSH 适配器会在每个真实�
 - `Stop` 双重防循环：首次以当前 `turn` 为键允许一次续行；同一 turn 再次询问时向脚本传
   `stop_hook_active: true`，且即使第三方脚本忽略该字段，适配器也不会再次 steer。新的真实用户
   消息会清除当前 turn 的 Stop 限制；尚未投递就被删除/替换记录撤回的旧 Stop 也会释放该配额。
-- 状态按 agent 会话分别保存；同一工作目录下的另一个会话不会读取前一会话的需求，Context Guard
-  根据 `session_id` 定位自己的 `work/tasks/guard-<session_id>/intent.json`。脚本是独立子进程，
+- 私有状态按 agent 会话分别保存。Context Guard 根据 `session_id` 定位本会话的
+  `work/tasks/guard-<session_id>/intent.json`，显式命名的交接文件允许跨会话读取。脚本是独立子进程，
   记录文件损坏也不会导致插件崩溃。`agent/disposed` 与 `dispose` 会清理内存状态和定时器。
 - 诊断：`$DSH_HOME/agent-feedback-kit/diagnostics.jsonl`。`plugin/loaded` 记录版本、授权脚本数量、
   周期步数、`requireGuardState` 与 `autoStart`；`hook` 记录事件、状态、运行数量、文本条数、耗时、是否截断、`stop_hook_active` 或
@@ -266,7 +274,8 @@ node --test test/bridge.test.mjs test/plugin.test.mjs test/periodic.test.mjs tes
   子会话不能用父会话记录启用；记录删除后立即静默；记录删除/重建时
   撤回或过滤旧 inbox 消息，慢 UserPromptSubmit/SessionStart/Stop/压缩恢复不得跨越代际投递；
   撤回旧 Stop 释放新代际的续行配额，并发待投递的压缩恢复不会被重复 claim。
-- `periodic.test.mjs`：默认 15 步触发、前 14 步不触发、连续两个间隔、可配置 3 步、真实用户消息与
+- `handoff.test.mjs` 覆盖首次恢复、跨阶段复用、私有状态优先、候选歧义、异常关闭与链接隔离。
+- `periodic.test.mjs` 覆盖默认关闭、显式间隔、连续两个间隔、可配置 3 步、真实用户消息与
   压缩恢复抢占并重置、Stop 联合、`0` 完全关闭。
 - `setup.test.mjs`：自动发现 DSH skill、相对路径、保留设置、去重授权、迁移 `hooksFile`、坏配置不
   覆盖、CLI 帮助/退出码。
@@ -290,12 +299,12 @@ node --test test/bridge.test.mjs test/plugin.test.mjs test/periodic.test.mjs tes
 - **临时停用**：在配置中设 `"enabled": false`，下一个生命周期事件起适配器不执行脚本、不注入；
   改回 `true` 恢复。改动会立即在事件上重读，无需重启。若要保留真实用户 hook 但只关闭周期兜底，
   设 `"periodicCheckSteps": 0`。
-- **只要自动触发、不要始终运行的开销**：保持默认 `"requireGuardState": true`。它只在本会话建立
-  Context Guard 记录后运行；默认的多步骤根任务会自动建档。希望完全不自动建档时设
+- **只要自动触发、不要始终运行的开销**：保持默认 `"requireGuardState": true`。会话中有私有记录或
+  命名交接任务时按需运行。默认的多步骤根任务在没有候选时会自动建档。希望完全不自动建档时设
   `"autoStart": false`；删除记录后立即静默，之后的新多步骤任务在默认情况下仍可重新启动，关闭
   `autoStart` 则需手动建档。若要恢复 0.2.x 的“无记录也提醒”，设 `"requireGuardState": false`。
 - **撤销某脚本授权**：从 `authorizedScripts` 删除对应项并保存；空数组时不运行任何脚本。删除整
-  个 `agent-feedback-kit.json` 也回到未配置状态（默认无授权、兜底 15 步但永不运行脚本）。
+  个 `agent-feedback-kit.json` 也回到未配置状态（默认无授权，周期兜底关闭）。
 - **从 DSH 卸载插件**：在插件管理器移除 `dsh-agent-feedback-kit` 本地 bundle（或按所用版本等效
   方式移除该依赖与 `dsh.profile.bundles` 项），再重载/重启 DSH。profile 中的 `link:` 或目录
   junction 只是指向本仓库，不会自动删除适配器源码。

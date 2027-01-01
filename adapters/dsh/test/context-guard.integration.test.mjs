@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
@@ -15,6 +15,19 @@ import {
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repo = join(here, '..', '..', '..')
+function installGuard(cli, project) {
+  const installer = join(repo, 'install.cjs')
+  if (!existsSync(installer)) {
+    // A standalone adapter checkout can be tested beside the Guard skill.
+    cpSync(join(here, '../../context-guard/scripts'), join(project, '.agents/skills/context-guard/scripts'), { recursive: true })
+    return
+  }
+  const install = [installer, 'dsh', project]
+  cli(...install, '--dry-run')
+  assert.equal(existsSync(join(project, '.agents')), false)
+  cli(...install)
+  cli(...install)
+}
 function guard(args, cwd, expectedStatus = 0) {
   const result = spawnSync(process.execPath, [join(cwd, '.agents/skills/context-guard/scripts/guard.cjs'), ...args], {
     cwd,
@@ -50,11 +63,7 @@ test('real Context Guard hook: periodic restoration, revocation, Stop loop guard
       const result = spawnSync(process.execPath, args, { cwd: project, encoding: 'utf8', env: { ...process.env, DSH_HOME: dshHome } })
       assert.equal(result.status, 0, result.stderr)
     }
-    const install = [join(repo, 'install.cjs'), 'dsh', project]
-    cli(...install, '--dry-run')
-    assert.equal(existsSync(join(project, '.agents')), false)
-    cli(...install)
-    cli(...install)
+    installGuard(cli, project)
     const config = join(dshHome, 'agent-feedback-kit.json')
     assert.equal(existsSync(config), false)
     const hookScript = join(project, '.agents/skills/context-guard/scripts/hook.cjs')
@@ -190,7 +199,7 @@ test('real Context Guard hook: periodic restoration, revocation, Stop loop guard
 
     // The real Context Guard CLI confirms the final closed state.
     const audit = JSON.parse(guard(['audit', file], project, 1))
-    assert.deepEqual(audit, { ok: false, status: 'closed', active: 0, pending: [], hardVerified: 0, manualVerified: 0 })
+    assert.deepEqual(audit, { ok: false, status: 'closed', active: 0, pending: [], hardVerified: 0, manualVerified: 0, outcome: 'manual', verified: false })
     const restored = JSON.parse(guard(['restore', file], project))
     assert.equal(restored.status, 'closed')
     assert.deepEqual(restored.requirements, [])
@@ -212,8 +221,7 @@ test('real Context Guard: default auto-start writes a replayable record, injects
       const result = spawnSync(process.execPath, args, { cwd: project, encoding: 'utf8', env: { ...process.env, DSH_HOME: dshHome } })
       assert.equal(result.status, 0, result.stderr)
     }
-    const install = [join(repo, 'install.cjs'), 'dsh', project]
-    cli(...install)
+    installGuard(cli, project)
     const hookScript = join(project, '.agents/skills/context-guard/scripts/hook.cjs')
     cli(join(here, '../bin/setup.mjs'), '--guard-script', hookScript)
     const config = join(dshHome, 'agent-feedback-kit.json')

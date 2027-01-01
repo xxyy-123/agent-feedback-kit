@@ -37,6 +37,7 @@ function findOpenHandoffTasks(cwd) {
   const tasksRoot = path.join(cwd, 'work', 'tasks')
   let entries
   try {
+    if (!fs.lstatSync(path.join(cwd, 'work')).isDirectory()) return []
     const stat = fs.lstatSync(tasksRoot)
     if (!stat.isDirectory() || stat.isSymbolicLink()) return []
     entries = fs.readdirSync(tasksRoot, { withFileTypes: true })
@@ -62,14 +63,16 @@ function findOpenHandoffTasks(cwd) {
 
 function formatRecovery(state, rules, missing, file, header) {
   const lines = [header, `记录 ${JSON.stringify(file)}`]
+  if (state.integrityWarning) lines.push(state.integrityWarning)
+  if (state.phase) lines.push('当前阶段 ' + clip(state.phase, 60) + '。用户明确切换阶段时用 save 更新 phase 和 goal，旧阶段临时要求会撤销。')
   if (state.goal) lines.push('目标 ' + clip(state.goal, 120))
   lines.push(`有效 ${rules.length} 条，待验 ${missing.length} 条`)
   const ordered = [...rules.filter(r => !r.evidence), ...rules.filter(r => r.evidence)]
   const limit = Math.max(40, Math.floor(1100 / Math.max(1, ordered.length)))
   let length = lines.join('\n').length
   for (const r of ordered) {
-    const tag = r.stale ? '证据过期' : r.evidence ? '已验' : '待验'
-    const row = clip(JSON.stringify([r.id, r.text, tag]), limit)
+    const tag = r.stale ? '证据过期' : r.evidence ? (r.check || r.review ? '已验' : '人工说明') : '待验'
+    const row = clip(JSON.stringify([r.id, r.text, tag, ...(r.scope === 'phase' ? ['本阶段'] : [])]), limit)
     if (length + row.length > 1500) { lines.push('更多红线请运行 restore'); break }
     lines.push(row)
     length += row.length + 1
@@ -95,15 +98,28 @@ function handle(event) {
   let state = null
   let handoffDiscovered = false
 
-  if (fs.existsSync(sessionFile)) {
+  for (const p of ['work', path.join('work', 'tasks'), path.join('work', 'tasks', 'guard-' + event.session_id)]) {
+    const info = fs.lstatSync(path.join(event.cwd, p), { throwIfNoEntry: false })
+    if (info && !info.isDirectory()) return {}
+  }
+  const sessionStat = fs.lstatSync(sessionFile, { throwIfNoEntry: false })
+  if (sessionStat) {
+    if (!sessionStat.isFile()) return {}
     state = load(sessionFile)
   } else {
     const handoffs = findOpenHandoffTasks(event.cwd)
-    if (handoffs.length === 1) {
-      file = handoffs[0].file
-      state = handoffs[0].state
+    // A host hint may only select an already discovered regular checkpoint.
+    // Never trust the path, and never switch tasks if this one disappeared.
+    const selected = event.handoff_file !== undefined
+      ? handoffs.find(h => h.file === event.handoff_file)
+      : handoffs.length === 1 ? handoffs[0] : null
+    if (event.handoff_file !== undefined && !selected) return {}
+    if (selected) {
+      file = selected.file
+      state = selected.state
       handoffDiscovered = true
-    } else if (handoffs.length > 1 && name === 'SessionStart') {
+    } else if (handoffs.length > 1) {
+      if (name !== 'SessionStart') return {}
       const names = handoffs.map(h => path.basename(path.dirname(h.file))).slice(0, 4).join('、')
       return {
         hookSpecificOutput: {
@@ -134,7 +150,7 @@ function handle(event) {
     const summary = missing.slice(0, 4).map(r => `${r.id}(${clip(r.text, 24)})`).join('、')
     const more = missing.length > 4 ? ` 等 ${missing.length} 条` : ''
     return {
-      systemMessage: `当前会话仍有 ${missing.length} 条红线未验收：${summary}${more}。请用 verify --all --cmd 或 close --cmd 一次硬验收后交付，或用 hold 暂停。记录 ${file}`,
+      systemMessage: `当前会话仍有 ${missing.length} 条红线未验收：${summary}${more}。请按要求 ID 用 verify 实测，只有预绑定相同 checkGroup 的项目可共享命令。无法验证时用 hold 暂停，勿直写 closed 或强制结项。记录 ${file}`,
     }
   }
 
@@ -162,6 +178,8 @@ function handle(event) {
   const label = clip(state.goal || rules[0]?.text || '未命名任务', 36)
   const holdTag = state.hold ? ' | 已暂停' : ''
   const lines = [`[context-guard] 任务: ${label} | 红线 ${rules.length} 条(待验 ${missing.length} 条)${holdTag} | ${JSON.stringify(file)}`]
+  if (state.integrityWarning) lines.push(state.integrityWarning)
+  if (state.phase) lines.push('阶段 ' + clip(state.phase, 48) + '。明确切换阶段时请用 save 更新 phase 和 goal。')
 
   if (!rules.length) {
     lines.push('记录为空，请用 save 一次写入目标与 3-8 条红线。')
