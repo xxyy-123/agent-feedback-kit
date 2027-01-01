@@ -39,6 +39,8 @@ Try it offline with no API key or `npm install`: run `node demo-guard.cjs` or `n
 
 ## 实测结果
 
+[DSH 原生压缩与跨会话交接复测](eval/DSH-HANDOFF.md) 中，三次工具组交接均在首次工具调用前收到任务提示。工具组与持续更新的 Markdown 组各返工三轮。
+
 ![四组首次交付及 Token 消耗](assets/matrix.svg)
 
 [120 次真实 DSH 配置迁移会话](eval/MATRIX.md) · [脱敏明细](eval/matrix-results.json) · [一次错误如何被拦截](eval/PILOT.md) · [v2 → v2.1 跨会话与短任务四方对照](eval/V2-BENCHMARK.md)
@@ -237,14 +239,16 @@ node install.cjs claude ../my-project
 <details>
 <summary><strong>CLI 速查与全量本地自检命令</strong></summary>
 
-**Context Guard v2.1 (`skills/context-guard/scripts/guard.cjs`)**
+**Context Guard v2.2 (`skills/context-guard/scripts/guard.cjs`)**
 
 ```sh
 # 1. 开局 1 次批量建档（跨会话交接推荐 work/tasks/<任务名>/task.json，新会话自动发现唯一未结项任务）
 node skills/context-guard/scripts/guard.cjs save <FILE> '{"goal":"...","rules":[{"id":"R1","text":"..."},{"id":"R2","text":"..."}],"rejected":[{"option":"...","reason":"..."}],"next":"...","hold":"..."}'
 # 2. 中途变更 1 次提交（replace / revoke / rejected / progress / next / hold）
 node skills/context-guard/scripts/guard.cjs save <FILE> '{"replace":[{"oldId":"R2","newId":"R3","text":"..."}],"revoke":[{"id":"R4","reason":"..."}],"rejected":[{"option":"...","reason":"..."}],"next":"..."}'
-# 3. 批量硬验收（或直接用 close --cmd 一步验收并归档）
+# 3. 多条要求共用一个命令前，必须在建档时声明相同 checkGroup 并确认覆盖范围。否则逐项验证。
+# 阶段切换用 save 更新 phase，scope 为 phase 的临时要求自动撤销。
+node skills/context-guard/scripts/guard.cjs verify <FILE> R1 --cmd "<command>"
 node skills/context-guard/scripts/guard.cjs verify <FILE> R1,R3 --cmd "<command>" [--note "<note>"]
 node skills/context-guard/scripts/guard.cjs verify <FILE> --all --cmd "<command>" [--note "<note>"]
 node skills/context-guard/scripts/guard.cjs close <FILE> "<reason>" --cmd "<command>" [--note "<note>"]

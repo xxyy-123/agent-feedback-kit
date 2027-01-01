@@ -124,7 +124,7 @@ try {
   run(0, 'save', JSON.stringify({
     goal: 'v2.1 批量操作验证',
     rules: [
-      { id: 'B1', text: '保留接口兼容' },
+      { id: 'B1', checkGroup: 'suite', text: '保留接口兼容' },
       { id: 'B2', text: '旧样式类名 opt-hint' },
       { id: 'B3', text: '待撤销项' },
       { id: 'B4', text: '保持零依赖' },
@@ -132,7 +132,7 @@ try {
     next: '准备变更',
   }))
   const batched = JSON.parse(run(0, 'save', JSON.stringify({
-    replace: [{ oldId: 'B2', newId: 'B2b', text: '新类名 opt-answer-reveal' }],
+    replace: [{ oldId: 'B2', newId: 'B2b', checkGroup: 'suite', text: '新类名 opt-answer-reveal' }],
     revoke: [{ id: 'B3', reason: '不再需要' }],
     rejected: [{ option: 'globalThis 缓存', reason: '状态污染' }],
     progress: '已完成替换',
@@ -167,8 +167,8 @@ try {
   run(0, 'save', JSON.stringify({
     goal: '四期批量验收',
     rules: [
-      { id: 'C1', text: '规则一' },
-      { id: 'C2', text: '规则二' },
+      { id: 'C1', checkGroup: 'suite', text: '规则一' },
+      { id: 'C2', checkGroup: 'suite', text: '规则二' },
     ],
   }))
   run(0, 'verify', '--all', '--cmd', 'node -e "process.exit(0)"', '--note', '一次性验收')
@@ -180,7 +180,7 @@ try {
   fs.writeFileSync(file, '{')
   rejectUnchanged('audit')
   rejectUnchanged('add', 'R4', '不能覆盖损坏状态')
-  console.log('Context Guard v2.1 passed:', turns, 'updates, batch save/verify, --cmd close, hollow-evidence gate and close/archive')
+  console.log('Context Guard v2.2 passed:', turns, 'updates, batch save/verify, --cmd close, hollow-evidence gate and close/archive')
 } finally {
   fs.rmSync(root, { recursive: true, force: true })
 }

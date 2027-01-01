@@ -3,6 +3,8 @@ import {
   appendFileSync,
   lstatSync,
   mkdirSync,
+  readdirSync,
+  readFileSync,
   renameSync,
   rmSync,
   rmdirSync,
@@ -21,7 +23,7 @@ import {
 } from './bridge.js'
 
 export const name = PLUGIN_NAME
-export const VERSION = '0.4.1'
+export const VERSION = '0.4.2'
 
 const COMPACTION_FLUSH_DELAY_MS = 30
 const AUTO_START_AFTER_STEPS = 2
@@ -55,6 +57,59 @@ function errorText(error) {
 
 function aborted(signal) {
   return signal?.aborted === true
+}
+
+// A junction under work/ must not redirect discovery or automatic writes
+// outside the workspace. Missing directories are allowed before first use.
+function safeDirectory(path) {
+  const stat = lstatSync(path, { throwIfNoEntry: false })
+  return !stat || stat.isDirectory() && !stat.isSymbolicLink()
+}
+
+function recordIdentity(path) {
+  const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false })
+  if (!stat?.isFile() || stat.isSymbolicLink()) return null
+  const identity = [path, stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs, stat.birthtimeNs]
+  return createHash('sha256').update(identity.join(':')).digest('hex').slice(0, 24)
+}
+
+// Match Guard's immutable archive check. An unreadable or mismatched
+// receipt must be passed on to the authorized hook for recovery.
+function hasClosedArchive(dir, data) {
+  if (data.status !== 'closed') return false
+  const { closure, archivedTo, ...body } = data
+  if (typeof archivedTo !== 'string' || !/^archive\/[^/\\:]+\.json$/.test(archivedTo)) return false
+  try {
+    const archive = join(dir, archivedTo)
+    if (!safeDirectory(dirname(archive)) || !recordIdentity(archive)) return false
+    const archived = JSON.parse(readFileSync(archive, 'utf8'))
+    if (!closure) return body.changes?.at(-1)?.op === 'close' && JSON.stringify(archived) === JSON.stringify(body)
+    return ['manual', 'verified', 'forced'].includes(closure.outcome) &&
+      closure.digest === createHash('sha256').update(JSON.stringify(body)).digest('hex') &&
+      JSON.stringify(archived) === JSON.stringify({ ...body, closure })
+  } catch {
+    return false
+  }
+}
+
+// Only identify probable Guard records. The authorized hook remains the
+// authority on validity, evidence and effective status. Never run code from
+// the workspace as part of discovery.
+function namedRecord(tasksRoot, name) {
+  if (name.startsWith('guard-')) return null
+  const dir = join(tasksRoot, name)
+  const file = join(dir, 'task.json')
+  try {
+    if (!safeDirectory(dir)) return null
+    const revision = recordIdentity(file)
+    if (!revision) return null
+    const data = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''))
+    if (![1, 2].includes(data?.version) || !Array.isArray(data.requirements)) return null
+    if (hasClosedArchive(dir, data)) return null
+    return { file, name, revision }
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -151,9 +206,8 @@ export function applyWithSettings(ctx, resolveSettings) {
     return typeof cwd === 'string' && cwd ? cwd : process.cwd()
   }
 
-  // Context Guard's hook contract already rejects subagents (agent_id is set)
-  // and resolves its record only from session_id + cwd. Mirror just enough of
-  // that locator to avoid spawning the script while the session has no record.
+  // Session-private records take priority. A named handoff is the only
+  // cross-session record allowed to activate on-demand hooks.
   //
   // The identity must represent the file at this path, not merely that a file
   // exists. Deleting and recreating guard-<session>/intent.json starts a new
@@ -166,24 +220,49 @@ export function applyWithSettings(ctx, resolveSettings) {
     const cwd = cwdOf(agent)
     if (typeof sessionId !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(sessionId)) return null
     if (!isAbsolute(cwd)) return null
-    return join(cwd, 'work', 'tasks', `guard-${sessionId}`, 'intent.json')
+    const work = join(cwd, 'work')
+    const tasks = join(work, 'tasks')
+    const dir = join(tasks, 'guard-' + sessionId)
+    try {
+      if (![work, tasks, dir].every(safeDirectory)) return null
+      const file = join(dir, 'intent.json')
+      const existing = lstatSync(file, { throwIfNoEntry: false })
+      return !existing || existing.isFile() && !existing.isSymbolicLink() ? file : null
+    } catch {
+      return null
+    }
   }
 
   function guardRecordRevision(agent) {
     const path = guardRecordPath(agent)
     if (!path) return null
     try {
-      const stat = statSync(path, { bigint: true, throwIfNoEntry: false })
-      if (!stat?.isFile()) return null
-      const identity = [
-        stat.dev,
-        stat.ino,
-        stat.size,
-        stat.mtimeNs,
-        stat.ctimeNs,
-        stat.birthtimeNs,
-      ].map(String).join(':')
-      return createHash('sha256').update(identity).digest('hex').slice(0, 24)
+      const state = states.get(agent.id ?? agent.session?.id)
+      if (!state) return null
+      const local = recordIdentity(path)
+      if (local) {
+        state.handoff = undefined
+        return local
+      }
+      const tasks = dirname(dirname(path))
+      // Pin a selected task for the lifetime of the agent. A second handoff
+      // appearing mid-turn must not redirect a Stop or compaction reminder.
+      if (state.handoff) {
+        if (dirname(dirname(state.handoff.file)) !== tasks) return null
+        return namedRecord(tasks, state.handoff.name)?.revision ?? null
+      }
+      if (!lstatSync(tasks, { throwIfNoEntry: false })) return null
+      const candidates = readdirSync(tasks, { withFileTypes: true })
+        .filter(entry => entry.isDirectory() && !entry.isSymbolicLink())
+        .map(entry => namedRecord(tasks, entry.name))
+        .filter(Boolean)
+      if (candidates.length > 1) {
+        const ids = candidates.map(candidate => candidate.revision).sort()
+        return 'choices-' + createHash('sha256').update(ids.join(':')).digest('hex').slice(0, 24)
+      }
+      if (!candidates.length) return null
+      state.handoff = candidates[0]
+      return state.handoff.revision
     } catch {
       return null
     }
@@ -208,6 +287,7 @@ export function applyWithSettings(ctx, resolveSettings) {
   function createAutoStartRecord(agent, prompt) {
     const path = guardRecordPath(agent)
     if (!path) throw new Error('root session without a valid record path')
+    if (guardRecordRevision(agent)) return 'existing'
     const at = new Date().toISOString()
     const record = {
       version: 1,
@@ -331,6 +411,8 @@ export function applyWithSettings(ctx, resolveSettings) {
       hook_event_name: hookEventName,
     }
     if (agent?.session?.header?.origin === 'subagent') input.agent_id = String(agent.id ?? sessionIdOf(agent))
+    const bound = states.get(agent.id ?? agent.session?.id)?.handoff
+    if (bound && !input.agent_id) input.handoff_file = bound.file
     return input
   }
 
@@ -464,13 +546,18 @@ export function applyWithSettings(ctx, resolveSettings) {
       // claimed these messages; returning the decision unchanged would show
       // an inactive or replaced record's restore text to the model.
       decision = keepCurrentDeliveries(state, decision, revision)
+      if (revision?.startsWith('choices-')) {
+        clearAutoStart(state)
+        discardCompactionState(state)
+        return decision
+      }
       const incoming = Array.isArray(decision.messages) ? decision.messages : []
       const userMessages = incoming.filter(isRealUserMessage)
       if (revision === null) {
         state.modelSteps = 0
         state.stopTurn = null
         discardCompactionState(state)
-        if ((userMessages.length || state.autoStartTurn !== null) && settings.enabled && settings.autoStart && guardRecordPath(agent) !== null && hasAuthorizedScript(settings)) {
+        if (!state.handoff && (userMessages.length || state.autoStartTurn !== null) && settings.enabled && settings.autoStart && guardRecordPath(agent) !== null && hasAuthorizedScript(settings)) {
           if (userMessages.length) {
             const prompts = userMessages
               .map((message) => extractPromptText(message))
@@ -605,7 +692,7 @@ export function applyWithSettings(ctx, resolveSettings) {
     try {
       const settings = resolveSettings()
       const revision = activationRevision(agent, settings)
-      if (revision === null) return
+      if (revision === null || revision.startsWith('choices-')) return
 
       const stopHookActive = state.stopTurn === turn
       const input = {
@@ -643,7 +730,7 @@ export function applyWithSettings(ctx, resolveSettings) {
       if (event.type === 'compaction/start') {
         const settings = resolveSettings()
         const revision = activationRevision(state.agent, settings)
-        if (revision === null) return
+        if (revision === null || revision.startsWith('choices-')) return
         const input = {
           ...baseInput(state.agent, 'PreCompact'),
           trigger: data.turn === null ? 'manual' : 'auto',

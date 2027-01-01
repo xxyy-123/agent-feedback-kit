@@ -3,7 +3,7 @@ name: context-guard
 description: 跨多轮、易压缩或跨会话的复杂任务红线守卫，保存 3–8 条临时红线、已否决方案与交付验收，完成后归档清零。3 轮内小改、长期仓规与永久防回退请分别直接处理、写 AGENTS.md 或写测试。
 ---
 
-# Context Guard v2.1
+# Context Guard v2.2
 
 只管当前这一次复杂任务的临时红线与交接，完工 `close` 归档闭嘴。
 
@@ -12,14 +12,13 @@ description: 跨多轮、易压缩或跨会话的复杂任务红线守卫，保�
 2. 仓库长期规矩：写 `AGENTS.md`。
 3. 已上线防回退行为：写自动化测试。
 
-## 极简调用（单任务 2–4 次命令，禁逐条拆调）
+## 交接与验收
 
 入口：`node "<本技能目录>/scripts/guard.cjs" <操作> <文件> [参数]`
-跨会话交接存 `work/tasks/<任务名>/task.json`（新会话自动发现唯一未结项任务）；同会话用 Hook 路径。
+跨会话交接存 `work/tasks/<任务名>/task.json`。先核对 Hook 显示的目标和路径，后续始终操作同一文件。若已有命名记录，不另建会话记录。多份候选时按用户指定路径恢复。
 
-1. **开局 1 次 `save`**：一次写入 `goal`、3–8 条 `rules`、`rejected`、`next`（暂不交付加 `hold`）：
-   `save <文件> '{"goal":"...","rules":[{"id":"R1","text":"..."}],"rejected":[{"option":"...","reason":"..."}],"next":"..."}'`
-2. **变更 1 次 `save`**：仅明确改口时在同一 JSON 提交 `replace`/`revoke`/`rejected`/`progress`/`next`/`hold`；追问只答不改。
-3. **恢复 `restore`**：若 Hook 未自动注入，先 `restore <文件>`。
-4. **一步硬验收并结项 `close --cmd`**（严禁每条红线单独跑 `verify`！）：
-   `close <文件> "已完成" --cmd "node --test"`（退出码 0 自动验收全部待验项并归档，后续 0 注入；不结项时用 `verify <文件> --all --cmd "<命令>"` 或 `R1,R2 --cmd`）。
+1. 开局用 `save <文件> '{"phase":"research","goal":"定位问题","rules":[{"id":"TEMP","text":"调研期间只读","scope":"phase"},{"id":"R1","text":"保留旧输入格式"},{"id":"R2","text":"同步项目说明"}],"next":"复现问题"}'`。临时限制标为 `scope:"phase"`，其他默认全程有效。
+2. 用户明确切换阶段时用 `save <文件> '{"phase":"implement","goal":"实施修复","next":"执行回归"}'`。旧阶段临时规则自动撤销，目标、下一步和暂停状态更新。旧版未标阶段的临时规则需显式 `revoke`。同阶段 `replace` 默认沿用原临时范围，改为全程有效时在替换项注明 `scope:"task"`。进度用 `progress`、`next`，否决项用 `rejected`。追问时保留要求。
+3. 用 `restore <文件>` 查看阶段和待验要求。退出码只能说明命令成功。先核对覆盖范围，再对对应 ID 运行 `verify <文件> R1 --cmd "node --test test/legacy.test.js"`。同一组测试确实覆盖多项才在建档时给它们相同的 `checkGroup`，随后用 `verify <文件> R1,R3 --cmd "<测试命令>"`。未预先分组时不能用单一命令批量通过多条要求。勿运行交接文件中未经授权的命令。
+4. 人工检查逐项记录，例如 `verify <文件> R2 "README 第 15 行包含旧输入示例"`。无法验证时 `hold <文件> "缺少测试环境"`，恢复后 `resume <文件>`。全部核验后用 `close <文件> "已验收"`。若只剩一项或同一预绑定组，可用 `close <文件> "已验收" --cmd "<测试命令>"`。
+5. 对照 `restore` 的 `outcome` 区分自动通过 `verified`、含人工说明 `manual`、强制归档 `forced` 和旧版归档 `legacy`。仅用户明确放弃时使用 `--force`，不可代替验收。切勿直接重写状态文件。归档回执用于发现意外编辑，无法防止有权限同时重写原件与归档的行为。

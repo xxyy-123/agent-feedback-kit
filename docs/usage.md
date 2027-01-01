@@ -32,12 +32,15 @@ node skills/context-guard/scripts/guard.cjs save work/demo/task.json '{"goal":"�
 node skills/context-guard/scripts/guard.cjs audit work/demo/task.json
 ```
 
-**第二条命令按设计会失败（退出码 1）。** 验收时优先用批量 `--cmd` 或一步 `close --cmd`（退出码 0 自动验收全部待验红线并归档）：
+**第二条命令按设计会失败（退出码 1）。** 两项要求尚未验收。以下为业务项目中的示意命令，测试文件需由项目提供。先核对实际断言和覆盖范围，再按要求逐项验证。
 
 ```sh
-node skills/context-guard/scripts/guard.cjs verify work/demo/task.json A1,A2 --cmd "node --test" --note "分页与窄屏断言通过"
-node skills/context-guard/scripts/guard.cjs close work/demo/task.json "演示完成" --cmd "node --test"
+node skills/context-guard/scripts/guard.cjs verify work/demo/task.json A1 --cmd "node --test test/payment-filter.test.js"
+node skills/context-guard/scripts/guard.cjs verify work/demo/task.json A2 --cmd "node --test test/narrow-pagination.test.js"
+node skills/context-guard/scripts/guard.cjs close work/demo/task.json "演示完成"
 ```
+
+若一个测试套件确实覆盖多条要求，在建档时给对应规则设置相同的 `checkGroup`，才可用一次命令批量验证。`close --cmd` 也受此限制。用 `restore` 查看结项结果，`manual` 包含文字证据，`forced` 表示强制归档，两者都不能当作 `verified`。
 
 跨会话交接建议保存在 `work/tasks/<任务名>/task.json`；新开会话的 `SessionStart` 会自动发现项目内唯一一个 `status: "open"` 的交接任务（存在多个时仅提示确认，不合并）。
 
@@ -46,7 +49,7 @@ node skills/context-guard/scripts/guard.cjs close work/demo/task.json "演示完
 | `save` | 0 | 批量建档或更新成功（超过 8 条红线给出预警） |
 | `audit` / `close` | 1 | 仍有未验收红线，拒绝通过或结项 |
 | `verify --cmd` | 2 | 验证命令非零退出，拒绝写入通过证据 |
-| `close` | 0 | 全部通过并归档至 `archive/`，后续对话 0 注入 |
+| `close` | 0 | 完成归档，回执写入 `archive/`，后续对话 0 注入 |
 
 真实任务中，验证完再填结果；脚本拒绝“已检查 / 已完成 / 将在回复中说明”等空壳证据。
 

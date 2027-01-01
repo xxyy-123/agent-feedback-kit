@@ -40,8 +40,42 @@ function nonEmpty(value, label) {
 
 function validId(value) {
   const id = nonEmpty(value, 'id')
-  ensure(!/\s/.test(id) && !id.includes(','), 'Invalid ID')
+  ensure(!/\s/.test(id) && !id.includes(',') && id !== '--all', 'Invalid ID')
   return id
+}
+
+function scopeOf(input, phase, previous) {
+  const fields = {}
+  // Rewording a temporary constraint within its phase must not silently
+  // promote it to a task-wide one. An explicit scope still wins.
+  const scope = input.scope === undefined && previous?.phase === phase ? previous?.scope : input.scope
+  if (scope !== undefined) {
+    ensure(['task', 'phase'].includes(scope), 'scope must be task or phase')
+    if (scope === 'phase') {
+      fields.scope = 'phase'
+      fields.phase = nonEmpty(phase, 'phase for temporary requirement')
+    }
+  }
+  if (input.checkGroup !== undefined) fields.checkGroup = validId(input.checkGroup)
+  return fields
+}
+
+// Local consistency receipts catch untracked edits, not a malicious writer
+// who can replace both the checkpoint and its archive.
+const digest = data => createHash('sha256').update(JSON.stringify(data)).digest('hex')
+function binding(rule) {
+  return digest([rule.id, rule.text, rule.source, rule.scope, rule.phase,
+    rule.checkGroup, rule.evidence, rule.check, rule.review])
+}
+function bindEvidence(rule) {
+  rule.binding = binding(rule)
+  delete rule.stale
+}
+function validateCoverage(targets, mode) {
+  if (targets.length <= 1) return
+  const group = targets[0].checkGroup
+  ensure(mode === 'cmd' && group && targets.every(r => r.checkGroup === group),
+    'Unscoped evidence cannot verify multiple requirements. Use verify FILE <id> per requirement, or declare a shared checkGroup for one suite.')
 }
 
 function validateEvidence(text) {
@@ -109,7 +143,8 @@ function runCommandCheck(cmd, cwd = process.cwd()) {
   const rawOutput = [result.stdout, result.stderr].filter(Boolean).join('\n').trim()
   const excerpt = rawOutput.replace(/\s+/g, ' ').slice(0, 160)
   if (result.error) {
-    throw Error('Command verification error: ' + result.error.message)
+    throw Error('Command verification error: ' + result.error.message +
+      (['EACCES', 'EPERM'].includes(result.error.code) ? '. Keep this requirement pending. Use hold until command verification is available.' : ''))
   }
   if (result.status !== 0) {
     throw Error(`Command verification failed (exit ${result.status}): ${excerpt || command}`)
@@ -153,11 +188,23 @@ function normalizeState(saved) {
       source: typeof r.source === 'string' && r.source.trim() ? r.source : 'user',
       status: r.status,
       evidence: typeof r.evidence === 'string' ? r.evidence : '',
+      ...scopeOf(r, r.phase),
     }
     if (r.replacedBy) entry.replacedBy = String(r.replacedBy)
     if (r.reason) entry.reason = String(r.reason)
     if (r.review && typeof r.review === 'object') entry.review = r.review
     if (r.check && typeof r.check === 'object') entry.check = r.check
+    if (r.binding) entry.binding = r.binding
+    if (r.stale || (entry.evidence && entry.binding !== binding(entry))) {
+      entry.evidence = ''
+      entry.stale = true
+      delete entry.check
+      delete entry.binding
+    }
+    if (entry.scope === 'phase' && entry.status === 'active' && entry.phase !== saved.phase) {
+      entry.status = 'revoked'
+      entry.reason = 'phase ended: ' + entry.phase
+    }
     return entry
   })
   const rejected = Array.isArray(saved.rejected)
@@ -182,19 +229,49 @@ function normalizeState(saved) {
         : [],
   }
   if (typeof saved.hold === 'string' && saved.hold.trim()) state.hold = saved.hold
+  if (saved.phase !== undefined) state.phase = nonEmpty(saved.phase, 'phase')
   if (status === 'closed') {
     if (typeof saved.closedAt === 'string') state.closedAt = saved.closedAt
     if (typeof saved.closeReason === 'string') state.closeReason = saved.closeReason
     if (typeof saved.archivedTo === 'string') state.archivedTo = saved.archivedTo
+    if (saved.closure) state.closure = saved.closure
   }
   return state
+}
+
+function validClosure(file, saved) {
+  try {
+    const { archivedTo, closure, ...body } = saved
+    if (typeof archivedTo !== 'string' || !/^archive\/[^/\\:]+\.json$/.test(archivedTo)) return false
+    const archive = path.join(path.dirname(file), archivedTo)
+    if (!fs.lstatSync(path.dirname(archive)).isDirectory() || !fs.lstatSync(archive).isFile()) return false
+    const copy = JSON.parse(fs.readFileSync(archive, 'utf8'))
+    if (!closure) return digest(copy) === digest(body) && body.changes?.at(-1)?.op === 'close'
+    return ['verified','manual','forced'].includes(closure.outcome) &&
+      closure.digest === digest(body) && digest(copy) === digest({ ...body, closure })
+  } catch { return false }
 }
 
 function load(file) {
   let saved
   const text = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')
   try { saved = JSON.parse(text) } catch { throw Error('Invalid checkpoint JSON') }
-  return normalizeState(saved)
+  const state = normalizeState(saved)
+  if (state.status === 'closed') {
+    if (!validClosure(file, saved)) {
+      state.status = 'open'
+      state.integrityWarning = '关闭记录与归档不匹配或缺少回执，按未结项处理。请核对原始要求并重新验收。'
+      for (const key of ['closure','closedAt','closeReason','archivedTo','hold']) delete state[key]
+      for (const r of state.requirements) {
+        if (r.status !== 'active') continue
+        r.evidence = ''
+        r.stale = true
+        delete r.check
+        delete r.binding
+      }
+    } else if (!state.closure) state.closure = { outcome: 'legacy' }
+  }
+  return state
 }
 
 function writeAtomic(file, data) {
@@ -211,6 +288,7 @@ function writeAtomic(file, data) {
 function archiveClosed(file, state) {
   const dir = path.join(path.dirname(file), 'archive')
   fs.mkdirSync(dir, { recursive: true })
+  ensure(fs.lstatSync(dir).isDirectory(), 'Invalid archive directory')
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
   const base = path.basename(file, path.extname(file)) || 'task'
   let dest = path.join(dir, `${stamp}-${base}.json`)
@@ -296,6 +374,17 @@ function parseCloseArgs(args) {
 function applySave(state, payload, at) {
   ensure(payload && typeof payload === 'object' && !Array.isArray(payload), 'save payload must be a JSON object')
   let touched = false
+  const from = state.phase
+  const transitioning = payload.phase !== undefined && payload.phase !== from
+  if (transitioning) {
+    state.phase = nonEmpty(payload.phase, 'phase')
+    if (from !== undefined) {
+      state.goal = ''
+      state.next = ''
+      delete state.hold
+    }
+    touched = true
+  }
   if (payload.goal !== undefined) {
     state.goal = nonEmpty(payload.goal, 'goal')
     touched = true
@@ -318,7 +407,7 @@ function applySave(state, payload, at) {
       ensure(!byId.has(newId), 'Duplicate ID: ' + newId)
       current.status = 'superseded'
       current.replacedBy = newId
-      const rule = { id: newId, text, source, status: 'active', evidence: '' }
+      const rule = { id: newId, text, source, status: 'active', evidence: '', ...scopeOf(item, state.phase, current) }
       state.requirements.push(rule)
       byId.set(newId, rule)
       replaced.push(`${oldId}->${newId}`)
@@ -341,6 +430,14 @@ function applySave(state, payload, at) {
     touched = true
   }
 
+  if (transitioning) {
+    for (const r of state.requirements) {
+      if (r.status !== 'active' || r.scope !== 'phase' || r.phase === state.phase) continue
+      r.status = 'revoked'
+      r.reason = 'phase ended: ' + r.phase
+      revoked.push(r.id)
+    }
+  }
   const incoming = payload.rules ?? payload.add
   if (incoming !== undefined) {
     ensure(Array.isArray(incoming), 'rules must be an array')
@@ -350,7 +447,7 @@ function applySave(state, payload, at) {
       const text = nonEmpty(item.text, 'text')
       const source = item.source !== undefined ? nonEmpty(item.source, 'source') : 'user'
       ensure(!byId.has(id), 'Duplicate ID: ' + id)
-      const rule = { id, text, source, status: 'active', evidence: '' }
+      const rule = { id, text, source, status: 'active', evidence: '', ...scopeOf(item, state.phase) }
       state.requirements.push(rule)
       byId.set(id, rule)
       added.push(id)
@@ -382,9 +479,10 @@ function applySave(state, payload, at) {
     else state.hold = nonEmpty(payload.hold, 'hold')
     touched = true
   }
-  ensure(touched, 'save payload must include at least one field (goal, rules, replace, revoke, rejected, progress, next, hold)')
+  ensure(touched, 'save payload must include at least one field (phase, goal, rules, replace, revoke, rejected, progress, next, hold)')
   state.changes.push({
     op: 'save',
+    ...(transitioning ? { fromPhase: from, phase: state.phase } : {}),
     ...(added.length ? { added } : {}),
     ...(replaced.length ? { replaced } : {}),
     ...(revoked.length ? { revoked } : {}),
@@ -411,7 +509,12 @@ function execute(op, file, args = [], options = {}) {
       next: state.next,
     }
     if (state.hold) out.hold = state.hold
+    if (state.phase) out.phase = state.phase
+    if (state.integrityWarning) out.integrityWarning = state.integrityWarning
     if (state.status === 'closed') {
+      out.outcome = state.closure.outcome
+      out.verified = out.outcome === 'verified'
+      out.unverified = state.closure.unverified || []
       out.closedAt = state.closedAt
       out.closeReason = state.closeReason
       if (state.archivedTo) out.archivedTo = state.archivedTo
@@ -428,7 +531,9 @@ function execute(op, file, args = [], options = {}) {
     const hardVerified = requirements.filter(r => r.evidence && (r.check || r.review)).length
     const manualVerified = requirements.filter(r => r.evidence && !r.check && !r.review).length
     const ok = state.status === 'open' && requirements.length > 0 && pending.length === 0
-    return { ok, status: state.status, active: requirements.length, pending, hardVerified, manualVerified }
+    return { ok, status: state.status, active: requirements.length, pending, hardVerified, manualVerified,
+      ...(state.closure ? { outcome: state.closure.outcome, verified: state.closure.outcome === 'verified' } : {}),
+      ...(state.integrityWarning ? { integrityWarning: state.integrityWarning } : {}) }
   }
 
   if (op === 'init') {
@@ -490,6 +595,7 @@ function execute(op, file, args = [], options = {}) {
     let verifiedCount = 0
     if (cmd && active.length > 0) {
       const targets = pendingIds.length ? pendingIds.map(id => byId.get(id)) : active.filter(r => !r.review).map(r => byId.get(r.id))
+      validateCoverage(targets, 'cmd')
       for (const target of targets) {
         ensure(!target.review, 'Use verify-review or explicitly reopen the requirement: ' + target.id)
       }
@@ -497,6 +603,7 @@ function execute(op, file, args = [], options = {}) {
       for (const target of targets) {
         target.check = check
         target.evidence = `cmd[exit=0]: ${check.cmd}${note ? ' | ' + note : ''}`
+        bindEvidence(target)
       }
       verifiedCount = targets.length
       state.changes.push({ op: 'verify', ids: targets.map(t => t.id), mode: 'cmd', at })
@@ -510,15 +617,17 @@ function execute(op, file, args = [], options = {}) {
         active: active.length,
         pending: pendingIds,
         error: active.length === 0
-          ? 'No active requirements to close. Pass --force to close an empty task.'
-          : `Unverified requirements remain: ${pendingIds.join(', ')}. Verify first or pass --force.`,
+          ? 'No active requirements to close. Add requirements before verification.'
+          : `Unverified requirements remain: ${pendingIds.join(', ')}. Verify each item or use hold while blocked.`,
       }
     }
+    const outcome = force ? 'forced' : activeRules(state, cwd).every(r => r.check || r.review) ? 'verified' : 'manual'
     state.status = 'closed'
     state.closedAt = at
     state.closeReason = reason || (force ? 'abandoned' : 'completed')
     delete state.hold
-    state.changes.push({ op: 'close', reason: state.closeReason, at })
+    state.changes.push({ op: 'close', reason: state.closeReason, outcome, at })
+    state.closure = { outcome, unverified: pendingIds, digest: digest(state) }
     state.archivedTo = archiveClosed(file, state)
     writeAtomic(file, state)
     return {
@@ -526,9 +635,12 @@ function execute(op, file, args = [], options = {}) {
       op: 'close',
       closed: true,
       status: 'closed',
+      outcome,
+      verified: outcome === 'verified',
+      unverified: pendingIds,
       ...(verifiedCount ? { verifiedCount } : {}),
       archivedTo: state.archivedTo,
-      handoffHint: '已结项归档（后续对话 0 注入）。建议：将需长期防回退的红线转为自动化测试，将跨任务仓规写入 AGENTS.md。',
+      handoffHint: force ? '已强制归档，未通过正常验收。' : outcome === 'manual' ? '已归档，含人工说明，未全量通过自动化测试。' : '已按绑定的检查归档，自动化测试的覆盖面需独立复核。',
     }
   }
 
@@ -568,7 +680,7 @@ function execute(op, file, args = [], options = {}) {
     ensure(!byId.has(newId), 'Duplicate ID: ' + newId)
     current.status = 'superseded'
     current.replacedBy = newId
-    state.requirements.push({ id: newId, text, source, status: 'active', evidence: '' })
+    state.requirements.push({ id: newId, text, source, status: 'active', evidence: '', ...scopeOf({}, state.phase, current) })
     state.changes.push({ op: 'replace', oldId, newId, at })
   } else if (op === 'revoke') {
     ensure(args.length === 2, 'Expected: node guard.cjs revoke FILE <id> <reason>')
@@ -587,6 +699,8 @@ function execute(op, file, args = [], options = {}) {
     ensure(current?.status === 'active', 'No active requirement: ' + id)
     delete current.review
     delete current.check
+    delete current.binding
+    delete current.stale
     current.evidence = ''
     state.changes.push({ op: 'reopen', id, at })
   } else if (op === 'verify') {
@@ -604,6 +718,7 @@ function execute(op, file, args = [], options = {}) {
         return current
       })
     }
+    validateCoverage(targets, parsed.mode)
     for (const target of targets) {
       ensure(!target.review, 'Use verify-review or explicitly reopen the requirement')
     }
@@ -623,6 +738,7 @@ function execute(op, file, args = [], options = {}) {
       delete state.hold
       state.changes.push({ op: 'verify', ids: targets.map(t => t.id), mode: 'manual', at })
     }
+    for (const target of targets) bindEvidence(target)
   } else if (op === 'verify-review') {
     ensure(args.length === 2, 'Expected: node guard.cjs verify-review FILE <id> <caseId>')
     const id = validId(args[0])
@@ -634,6 +750,7 @@ function execute(op, file, args = [], options = {}) {
     delete current.check
     current.review = { id: caseId, stamp }
     current.evidence = 'failure-review/' + caseId
+    bindEvidence(current)
     delete state.hold
     state.changes.push({ op: 'verify-review', id, caseId, at })
   }

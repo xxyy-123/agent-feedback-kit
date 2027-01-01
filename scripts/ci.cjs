@@ -8,6 +8,7 @@ const runNpm = (args) =>
     ? [process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', 'npm', ...args]]
     : ['npm', args]
 const steps = [
+  [process.execPath, ['--test', 'skills/context-guard/tests/handoff.test.cjs']],
   [process.execPath, ['test.cjs']],
   [process.execPath, ['tests/cli.cjs']],
   [process.execPath, ['tests/automation.cjs']],
