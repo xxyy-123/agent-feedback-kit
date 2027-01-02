@@ -16,6 +16,7 @@ const steps = [
   [process.execPath, ['eval/report-matrix.cjs']],
   [process.execPath, ['eval/chart.cjs']],
   [process.execPath, ['tests/properties/check.cjs']],
+  [process.execPath, ['tests/properties/v2-invariants.cjs']],
   [process.execPath, ['tests/properties/mutations.cjs']],
   [process.execPath, ['--test', 'tests/regression/review.test.cjs']],
   [process.execPath, ['tests/regression/demo.cjs']],
